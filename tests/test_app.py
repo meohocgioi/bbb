@@ -110,6 +110,28 @@ async def test_addkey_refuses_bad_and_withdrawal_keys(bot):
     assert "Tên chỉ gồm" in bot.tg.last()
 
 
+async def test_a_key_is_never_logged_even_when_resent_after_a_refusal(bot):
+    # Chuyện đã xảy ra trên demo: gửi nhầm cả "key=secret" làm API Key -> Binance từ chối -> gửi lại API Key
+    # khi bot đã thoát /addkey -> key bị ghi vào log. Giờ: bot giữ /addkey để gửi lại, và key không bao giờ vào log.
+    k64, s64 = "Ab3" * 21 + "x", "Zq9" * 21 + "y"
+    bot.fake.add(k64, secret=s64)
+    await bot.say("/addkey Demo1")
+    await bot.say("bad" * 20 + "=" + "worse" * 12)               # 1 tin kiểu apikey=secret nhưng sai
+    assert "Binance không nhận key" in bot.tg.last() and "Gửi lại API Key" in bot.tg.last()
+    await bot.say(k64)                                         # vẫn đang /addkey: nhận là API Key
+    assert "Giờ gửi Secret Key" in bot.tg.last()
+    await bot.say(s64)
+    assert "Đã lưu key" in bot.tg.last() and "Demo1" in app.store.names()
+    await bot.say(k64)                                         # gửi nhầm key khi không /addkey: xoá, không ghi
+    assert "trông giống API key" in bot.tg.last()
+    await bot.say("/addkey Demo2")
+    await bot.say(f"{k64}={s64}")                              # 1 tin kiểu BabyBB
+    assert "Đã lưu key" in bot.tg.last() and "Demo2" in app.store.names()
+    joined = "\n".join(app.logs)
+    assert k64 not in joined and s64 not in joined and k64[:20] not in joined
+    assert len(bot.tg.deleted) >= 5
+
+
 async def test_setkey_delkey_and_cancel(bot):
     await bot.say("/setkey")
     assert "Cách dùng" in bot.tg.last()

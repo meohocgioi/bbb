@@ -119,7 +119,18 @@ def hide_secrets(text):
                 text = text.replace(v, "***")
     except Exception:
         pass
-    return re.sub(r"(bot\d+:)[A-Za-z0-9_-]{20,}", r"\1***", text)
+    text = re.sub(r"(bot\d+:)[A-Za-z0-9_-]{20,}", r"\1***", text)
+    # chuoi dai giong API key / secret (Binance: 64 ky tu) -> khong bao gio ghi ra, ke ca khi go nham ngoai /addkey
+    return LOOKS_SECRET.sub(lambda m_: m_.group(0)[:4] + "***", text)
+
+
+LOOKS_SECRET = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]{48,}(?![A-Za-z0-9])")
+
+
+def looks_like_key(text):
+    """Tin chi gom 1 (hoac 2, kieu key=secret cua BabyBB) chuoi dai giong API key / secret."""
+    t = (text or "").strip()
+    return bool(t) and " " not in t and all(LOOKS_SECRET.fullmatch(x) for x in t.split("=") if x) and len(t) >= 48
 
 
 def log(msg):

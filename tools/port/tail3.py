@@ -207,7 +207,7 @@ async def key_begin(chat, args, replace):
     live["key"] = {"t": time.time(), "name": name, "replace": replace, "step": "key", "api_key": "", "undeleted": False}
     log(f"🔑 {'/setkey' if replace else '/addkey'} {name}: chờ API Key (từ Telegram)")
     return (f"{'Thay' if replace else 'Thêm'} key cho {name} (Binance {cfg['env']}).\n"
-            "Gửi API Key của sub account. Bot sẽ xoá tin nhắn của bạn ngay sau khi đọc. /cancel để huỷ.")
+            "Gửi API Key của sub account (hoặc cả 2 dạng apikey=secret trong 1 tin). Bot sẽ xoá tin nhắn của bạn ngay sau khi đọc. /cancel để huỷ.")
 
 
 async def key_answer(chat, k, m):
@@ -218,25 +218,33 @@ async def key_answer(chat, k, m):
     if not text or " " in text or len(text) < 16:
         k["t"] = time.time()
         return f"Đó không giống {'API Key' if k['step'] == 'key' else 'Secret Key'}. Gửi lại, hoặc /cancel để huỷ."
-    if k["step"] == "key":
+    if k["step"] == "key" and text.count("=") == 1 and all(len(x) >= 16 for x in text.split("=")):
+        api_key, text = text.split("=")         # kieu "apikey=apisecret" cua BabyBB: nhan ca 2 trong 1 tin
+    elif k["step"] == "key":
+        _secrets.append(text)
         k.update(api_key=text, step="secret", t=time.time())
         return "Đã nhận API Key. Giờ gửi Secret Key."
-    key_drop()
+    else:
+        api_key = k["api_key"]
     name, replace = k["name"], k["replace"]
+    # Binance tu choi key -> GIU thao tac them key, cho gui lai tu API Key (tin gui lai van duoc xoa, khong ghi log)
+    k.update(step="key", api_key="", t=time.time())
     note = "\n⚠️ Bot không xoá được tin nhắn chứa key, bạn hãy tự xoá." if k["undeleted"] else ""
-    _secrets.extend([k["api_key"], text])
-    probe = Sub(name, k["api_key"], text, transport)
+    _secrets.extend([api_key, text])
+    probe = Sub(name, api_key, text, transport)
     try:
         info, avail, hedge = await inspect_key(probe)
     except Exception as e:
-        log(f"🔑 {name}: Binance không nhận key ({explain(e)}) — chưa lưu")
-        return f"❌ Binance không nhận key này: {key_hint(e)}\nKey CHƯA được lưu.{note}"
+        log(f"🔑 {name}: Binance không nhận key ({explain(e)}) — chưa lưu, chờ gửi lại")
+        return (f"❌ Binance không nhận key này: {key_hint(e)}\nKey CHƯA được lưu.{note}\n\n"
+                "Gửi lại API Key (hoặc cả 2 dạng apikey=secret trong 1 tin), hoặc /cancel để huỷ.")
+    key_drop()
     if info is not None and info.get("enableWithdrawals"):
         log(f"🔑 {name}: key có quyền rút tiền — từ chối lưu")
         return ("⛔ Key này đang bật quyền RÚT TIỀN nên bot từ chối lưu. "
                 f"Tắt 'Enable Withdrawals' trên Binance rồi thêm lại.{note}")
     try:
-        store.put(name, k["api_key"], text)
+        store.put(name, api_key, text)
     except KeyStoreError as e:
         return f"⚠️ {e}{note}"
     rebuild_clients()
@@ -344,6 +352,14 @@ async def handle_update(u):
             log("📩 Bot nhận: (tin gửi sau khi hết thời gian thêm key — không ghi lại)")
             send(chat, "Hết thời gian chờ, thao tác thêm key đã bị huỷ. Gõ lại /addkey hoặc /setkey.")
             return
+    if not key and looks_like_key(text):
+        # go / dan API key khi KHONG dang /addkey: xoa ngay, khong ghi noi dung ra log
+        asyncio.create_task(tg_delete(chat, [m.get("message_id")]))
+        log("📩 Bot nhận: (tin trông giống API key, ngoài /addkey — đã xoá, không ghi lại)")
+        send(chat, "🔒 Tin vừa rồi trông giống API key nên bot đã xoá và không ghi lại.\n"
+                   "Muốn thêm key: gõ /addkey tên (vd /addkey Acc1) rồi gửi API Key, sau đó Secret Key "
+                   "(hoặc gửi 1 tin dạng apikey=secret).")
+        return
     secret_msg = bool(key) and not cmd.startswith("/")
     log("📩 Bot nhận: (API key / secret — không ghi lại)" if secret_msg
         else f"📩 Bot nhận: {(text or '(không phải tin chữ)')[:60]}")
