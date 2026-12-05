@@ -6419,12 +6419,14 @@ class WsTrade:
 
     async def run(self):
         import websockets
+        backoff = 3
         while True:
             url = ws_url()
             if not url:
                 await asyncio.sleep(5)
                 continue
             ws = pinger = warmer = None
+            t_open = time.time()
             try:
                 ws = await asyncio.wait_for(websockets.connect(url, ping_interval=None, max_size=2 ** 22), 10)
                 self.ws, self.ping_t = ws, 0.0     # self.ok bat len sau khi lam nong xong (trong _warm)
@@ -6458,13 +6460,16 @@ class WsTrade:
                 for f in self.pending.values():
                     if not f.done():
                         f.set_exception(WsFail(True))
+                        f.exception()          # da ghi nhan: lenh dang cho se tu thay loi qua wait_for
                 self.pending.clear()
                 if ws is not None:
                     try:
                         await ws.close()
                     except Exception:
                         pass
-            await asyncio.sleep(3)
+            # ket noi chet ngay sau khi mo (vd Binance tu choi key / IP) -> cho lau dan, toi da 2 phut (moi lan mo ton 5 weight)
+            backoff = 3 if time.time() - t_open > 60 else min(backoff * 2, 120)
+            await asyncio.sleep(backoff)
 
     async def order(self, params):
         if not self.ready():
