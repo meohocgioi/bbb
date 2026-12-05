@@ -1,4 +1,4 @@
-"""Cài đặt không bí mật của bot (đang chạy/dừng, đòn bẩy, kênh nghe lệnh...)."""
+"""Cài đặt không bí mật của bot (đòn bẩy)."""
 from __future__ import annotations
 
 import json
@@ -6,10 +6,7 @@ import os
 from pathlib import Path
 
 DEFAULTS = {
-    "running": False,   # True = đang nghe lệnh từ kênh
     "lev": "",          # "" = auto | "max" | số (chuỗi)
-    "channel": "",      # @tenkenh hoặc -100...
-    "size_unit": 1000,  # size 1 trong lệnh kênh = 1000 USDT
 }
 
 
@@ -19,7 +16,8 @@ class State:
         self._data = dict(DEFAULTS)
         if self._path.exists():
             try:
-                self._data.update(json.loads(self._path.read_text(encoding="utf-8")))
+                saved = json.loads(self._path.read_text(encoding="utf-8"))
+                self._data.update({k: v for k, v in saved.items() if k in DEFAULTS})
             except (OSError, ValueError):
                 pass
 

@@ -177,8 +177,8 @@ async def test_status_text(env):
     await trading.open_all([accs[0]], market, "eth", 300, 10, 2)
     fake.prices["ETHUSDT"] = 3030.0
     del fake.accounts["k2"]
-    out = await trading.status_text(accs, True, "auto", "@chan")
-    assert "🟢 ĐANG CHẠY" in out and "Long ETHUSDT" in out and "giá +1.00%" in out and "+3.00 USDT" in out
+    out = await trading.status_text(accs, "auto")
+    assert "Đòn bẩy: auto" in out and "Long ETHUSDT" in out and "giá +1.00%" in out and "+3.00 USDT" in out
     assert "Acc2: ⚠️" in out
 
 

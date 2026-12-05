@@ -29,14 +29,6 @@ def test_build_query_signs_the_encoded_payload_and_lowercases_bools():
 
 
 # ---- cú pháp lệnh giữ nguyên như BabyBB ----
-def test_parse_channel_command():
-    assert signals.parse_command("m #space 1 10 2") == {"coin": "SPACE", "size": 1.0, "tp": 10.0, "sl": 2.0}
-    assert signals.parse_command("M #eth 0,5 10 2\nghi chú")["size"] == 0.5
-    assert signals.parse_command("m #eth") == {"coin": "ETH", "size": None, "tp": None, "sl": None}
-    assert signals.parse_command("mua #eth 1 10 2") is None
-    assert signals.parse_command("") is None
-
-
 def test_parse_bot_commands():
     assert signals.parse_buy("/buy #eth 1000 10 2") == {"coin": "ETH", "size": 1000.0, "tp": 10.0, "sl": 2.0}
     assert signals.parse_buy("/sell@my_bot eth 1000 10 2")["coin"] == "ETH"
@@ -44,24 +36,6 @@ def test_parse_bot_commands():
     assert signals.parse_buy("/buy #eth 1000") is None
     assert signals.parse_allin("/buyall #evaa 10 2") == {"coin": "EVAA", "tp": 10.0, "sl": 2.0}
     assert signals.parse_allin("/sellall #evaa 10") is None
-
-
-def test_chan_norm():
-    assert signals.chan_norm("@MyChan") == (None, "mychan")
-    assert signals.chan_norm("https://t.me/s/MyChan/") == (None, "mychan")
-    assert signals.chan_norm("-1001234") == (-1001234, None)
-    assert signals.chan_norm("1234") == (-1001234, None)
-    assert signals.chan_norm("") == (None, None)
-
-
-def test_parse_preview():
-    page = ('<div data-post="chan/41"><div class="tgme_widget_message_text js-message_text" dir="auto">m #eth 1 10 2'
-            '<br/>x &amp; y</div><time datetime="2026-12-05T10:00:00+00:00"></time></div>'
-            '<div data-post="chan/40"><div class="js-message_text">cũ</div></div>')
-    posts = signals.parse_preview(page)
-    assert [p[0] for p in posts] == [40, 41]
-    assert posts[1][1] == "m #eth 1 10 2\nx & y"
-    assert posts[1][2] == 1796464800.0
 
 
 # ---- tính đòn bẩy / size ----
@@ -162,12 +136,19 @@ def test_keystore_rejects_wrong_key_and_bad_names(tmp_path):
 
 
 def test_state_persists(tmp_path):
-    s = State(tmp_path / "state.json")
-    assert s["running"] is False and s.lev_mode() is None
-    s.set(running=True, lev="max")
-    s2 = State(tmp_path / "state.json")
-    assert s2["running"] is True and s2.lev_mode() == ("max",)
+    path = tmp_path / "state.json"
+    s = State(path)
+    assert s.lev_mode() is None
+    s.set(lev="max")
+    s2 = State(path)
+    assert s2.lev_mode() == ("max",)
     s2.set(lev="10")
     assert s2.lev_mode() == ("lev", 10.0) and s2.lev_label() == "x10"
     s2.set(lev="999")
     assert s2.lev_mode() is None
+    # file cũ còn cài đặt của tính năng đã bỏ: bỏ qua, không lỗi
+    path.write_text('{"lev": "5", "running": true, "channel": "@x", "size_unit": 500}', encoding="utf-8")
+    s3 = State(path)
+    assert s3.lev_mode() == ("lev", 5.0)
+    with pytest.raises(KeyError):
+        s3["channel"]

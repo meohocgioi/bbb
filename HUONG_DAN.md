@@ -6,7 +6,7 @@ Làm lần lượt 8 bước. Nên chạy thử ở **testnet** (bước 8) trư
 
 1. Mở Telegram, nhắn [@BotFather](https://t.me/BotFather) → `/newbot` → đặt tên và username (kết thúc bằng `bot`).
 2. BotFather trả về **token** dạng `1234567890:AA…`. Giữ kín token này: ai có token là điều khiển được bot.
-3. Nên tắt việc thêm bot vào group: `/mybots` → chọn bot → Bot Settings → Allow Groups → Turn off. (Bot vẫn làm admin **kênh** được.)
+3. Nên tắt việc thêm bot vào group: `/mybots` → chọn bot → Bot Settings → Allow Groups → Turn off.
 
 ## 2. Chuẩn bị máy chạy bot
 
@@ -90,14 +90,14 @@ Lặp lại cho từng sub. Các lệnh khác:
 
 Nếu bot báo lỗi `-2015` khi thêm key: key sai, chưa bật Enable Futures, hoặc IP máy chạy bot chưa nằm trong danh sách IP của key.
 
-## 6. Đặt kênh và chạy
+## 6. Dùng bot
 
-1. `/channel @tenkenh` cho kênh công khai. Bot đọc trang xem trước công khai của kênh mỗi giây, có thể trễ vài giây.
-   Kênh riêng tư: `/channel -100…` và nhờ chủ kênh thêm bot làm **admin** của kênh. Cách này cũng nhanh hơn cho kênh công khai.
-2. `/lev auto` (mặc định): bot chọn đòn bẩy thấp nhất vừa đủ mở size. Hoặc `/lev 10`, `/lev max`.
-3. `/start` để bắt đầu nghe lệnh, `/stop` để dừng (position đang mở giữ nguyên).
-4. Lệnh kênh: `m #coin size tp sl`, ví dụ `m #space 1 10 2` = Long SPACEUSDT 1000 USDT, TP +10%, SL −2%. Tin cũ hơn 60 giây bị bỏ qua. Đổi đơn vị size bằng `/unit N`.
-5. Mở tay: `/buy #eth 1000 10 2`, `/sell #eth 1000 10 2`, `/buyall #eth 10 2`, `/sellall #eth 10 2`. Đóng hết: `/close`. Xem: `/status`.
+1. `/lev auto` (mặc định): bot chọn đòn bẩy thấp nhất vừa đủ mở size. Hoặc `/lev 10`, `/lev max`.
+2. Mở lệnh trên tất cả acc: `/buy #eth 1000 10 2` = Long ETHUSDT 1000 USDT, TP +10%, SL −2%. `/sell #eth 1000 10 2` mở Short.
+3. Vào max size: `/buyall #eth 10 2`, `/sellall #eth 10 2`. Mỗi acc dùng toàn bộ vốn khả dụng ở đòn bẩy max của coin, chừa khoảng 3% vốn và phí.
+4. Đóng hết: `/close`. Xem số dư và position: `/status`. Danh sách lệnh: `/help`.
+
+Lệnh gửi lúc bot đang tắt (cũ hơn 2 phút) bị bỏ qua, không vào lệnh trễ.
 
 ## 7. Cho bot chạy nền, tự khởi động lại
 
@@ -138,7 +138,7 @@ Trên testnet bot không kiểm tra được quyền rút tiền của key (Bina
 
 ## Khác gì so với BabyBB (bản Bybit)
 
-Giữ nguyên: cú pháp lệnh kênh và lệnh bot, cách chọn đòn bẩy (`/lev auto | N | max`), `/buyall` chừa khoảng 3% vốn và phí, tự giảm size khi vượt giới hạn, tự chia lệnh quá lớn, không vào trùng khi mất mạng, bỏ tin cũ hơn 60 giây.
+Giữ nguyên: cú pháp lệnh bot (`/buy`, `/sell`, `/buyall`, `/sellall`, `/close`, `/status`), cách chọn đòn bẩy (`/lev auto | N | max`), `/buyall` chừa khoảng 3% vốn và phí, tự giảm size khi vượt giới hạn, tự chia lệnh quá lớn, không vào trùng khi mất mạng.
 
 Khác vì Binance khác Bybit:
 
@@ -146,4 +146,4 @@ Khác vì Binance khác Bybit:
 - TP/SL được đặt **sau khi lệnh khớp**, theo giá entry thực tế, nên có khoảng dưới một giây position chưa có TP/SL. Nếu giá đã chạy qua mức SL/TP, bot báo rõ là chưa đặt được.
 - Coin giá rất nhỏ trên Binance có tiền tố `1000` (ví dụ `#pepe` → `1000PEPEUSDT`), bot tự tìm.
 
-Chưa có trong bản này (so với BabyBB 1.39.9): giao diện web, `/status` tự cập nhật kèm chart và Health Bar, `/per` và Position History, Order Template (TP v1/v2, Part-TP), Trailing Stop, Edit TP/SL và đóng một phần bằng nút bấm, gửi lệnh qua WebSocket, `/update`, `/setting`, `/debug`.
+Không có trong bản này (so với BabyBB 1.39.9): nghe lệnh từ kênh Telegram (`m #coin size tp sl`, `/start`, `/stop`), giao diện web, `/status` tự cập nhật kèm chart và Health Bar, `/per` và Position History, Order Template (TP v1/v2, Part-TP), Trailing Stop, Edit TP/SL và đóng một phần bằng nút bấm, gửi lệnh qua WebSocket, `/update`, `/setting`, `/debug`.

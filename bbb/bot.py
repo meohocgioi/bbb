@@ -1,4 +1,4 @@
-"""Bot Telegram điều khiển: nghe lệnh từ kênh, vào lệnh trên nhiều sub account Binance.
+"""Bot Telegram điều khiển: vào lệnh trên nhiều sub account Binance cùng lúc.
 
 Chạy: python -m bbb
 """
@@ -7,10 +7,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections import deque
 from html import escape
 
-import httpx
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
@@ -31,25 +29,20 @@ from .config import Config, ConfigError, load_config
 from .keystore import NAME_RE, KeyStore, KeyStoreError
 from .state import State
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 log = logging.getLogger("bbb")
 
 ASK_KEY, ASK_SECRET = range(2)
-POLL_INTERVAL = 1.0
 TELEGRAM_LIMIT = 4000
 
 HELP_ITEMS = [
-    ("/start", "Chạy bot — bắt đầu nghe lệnh từ kênh"),
-    ("/stop", "Dừng bot — position đang mở giữ nguyên"),
     ("/status", "Xem số dư, position và PnL từng acc"),
     ("/buy #coin size tp sl", "Mở Long ngay trên tất cả acc. size = USDT, tp/sl = % so với entry. Vd: /buy #eth 1000 10 2"),
     ("/sell #coin size tp sl", "Mở Short ngay trên tất cả acc. Vd: /sell #eth 1000 10 2"),
     ("/buyall #coin tp sl", "Mở Long toàn bộ vốn mỗi acc với đòn bẩy max của coin. Vd: /buyall #eth 10 2"),
     ("/sellall #coin tp sl", "Mở Short toàn bộ vốn mỗi acc với đòn bẩy max của coin"),
-    ("/lev auto | N | max", "Đòn bẩy cho /buy, /sell và lệnh kênh. auto = thấp nhất vừa đủ mở size"),
+    ("/lev auto | N | max", "Đòn bẩy cho /buy và /sell. auto = thấp nhất vừa đủ mở size"),
     ("/close", "Market close toàn bộ position, báo phí và PnL"),
-    ("/channel @tenkenh | -100… | off", "Đặt kênh Telegram phát lệnh (m #coin size tp sl)"),
-    ("/unit N", "Size 1 trong lệnh kênh = N USDT (mặc định 1000)"),
     ("/addkey [tên]", "Thêm API key của một sub account"),
     ("/setkey tên", "Thay API key của acc đã có"),
     ("/delkey tên", "Xoá acc khỏi bot"),
@@ -72,8 +65,6 @@ class Core:
         self.market = trading.Market(self.transport)
         self.accounts: list[Account] = []
         self.lock = asyncio.Lock()            # mỗi lúc chỉ 1 thao tác vào / đóng lệnh
-        self.seen: deque[int] = deque(maxlen=500)
-        self.listen = {"mode": "none", "ok": False, "err": ""}
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -145,28 +136,9 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await reply(ctx, "\n".join(lines), html=True)
 
 
-async def _status(ctx: ContextTypes.DEFAULT_TYPE, title: str = "") -> None:
-    c = core(ctx)
-    text = await trading.status_text(c.accounts, c.state["running"], c.state.lev_label(), c.state["channel"])
-    if c.state["channel"] and c.listen["mode"] != "none" and not c.listen["ok"] and c.listen["err"]:
-        text += f"\n⚠️ Nghe kênh: {c.listen['err']}"
-    await reply(ctx, (title + "\n" if title else "") + text)
-
-
-async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    core(ctx).state.set(running=True)
-    log.info("Start (từ Telegram)")
-    await _status(ctx, "▶️ Bot ĐÃ CHẠY")
-
-
-async def cmd_stop(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    core(ctx).state.set(running=False)
-    log.info("Stop (từ Telegram)")
-    await _status(ctx, "⏸ Bot ĐÃ DỪNG (các position đang mở vẫn giữ nguyên)")
-
-
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    await _status(ctx)
+    c = core(ctx)
+    await reply(ctx, await trading.status_text(c.accounts, c.state.lev_label()))
 
 
 async def cmd_close(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -195,11 +167,11 @@ async def cmd_lev(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     c.state.set(lev="" if arg == "auto" else arg)
     if arg == "auto":
         text = ("⚙️ Đòn bẩy: AUTO cho tất cả sub account.\n"
-                "Với /buy, /sell và lệnh từ kênh, bot tự chọn đòn bẩy thấp nhất vừa đủ để mở đúng size "
+                "Với /buy và /sell, bot tự chọn đòn bẩy thấp nhất vừa đủ để mở đúng size "
                 "(vd số dư 100 USDT, size 1000 → khoảng x11). /buyall, /sellall vẫn luôn dùng max của coin.")
     else:
         text = (f"⚙️ Đã đặt đòn bẩy: {c.state.lev_label()} cho tất cả sub account.\n"
-                "Áp dụng cho /buy, /sell và lệnh từ kênh. Coin nào max thấp hơn thì bot tự hạ xuống max của coin đó; "
+                "Áp dụng cho /buy và /sell. Coin nào max thấp hơn thì bot tự hạ xuống max của coin đó; "
                 "size cần đòn bẩy cao hơn thì bot tự nâng lên.")
     await reply(ctx, text)
 
@@ -246,110 +218,6 @@ async def cmd_buyall(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await execute(ctx.application, a["coin"], None, a["tp"], a["sl"],
                   "BUY" if cmd == "/buyall" else "SELL", cmd, mode=("max",))
-
-
-async def cmd_channel(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    c = core(ctx)
-    if not ctx.args:
-        await reply(ctx, f"Kênh đang nghe: {c.state['channel'] or 'chưa đặt'}\n"
-                         "Dùng: /channel @tenkenh (kênh công khai), /channel -100… (kênh riêng tư, "
-                         "bot phải là admin của kênh) hoặc /channel off")
-        return
-    arg = ctx.args[0]
-    if arg.lower() == "off":
-        c.state.set(channel="")
-        await reply(ctx, "Đã tắt nghe kênh.")
-        return
-    num_id, uname = signals.chan_norm(arg)
-    if num_id:
-        c.state.set(channel=str(num_id))
-        await reply(ctx, f"Đã đặt kênh {num_id}. Kênh riêng tư: thêm bot này làm admin của kênh thì bot mới nhận được tin.")
-    elif uname:
-        c.state.set(channel="@" + uname)
-        await reply(ctx, f"Đã đặt kênh @{uname}. Bot đọc trang xem trước công khai mỗi giây "
-                         "(nhanh hơn nếu thêm bot làm admin của kênh). Gõ /start để bắt đầu nghe.")
-    else:
-        await reply(ctx, "Không hiểu kênh này. Ví dụ: /channel @tenkenh")
-
-
-async def cmd_unit(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    c = core(ctx)
-    try:
-        value = float(ctx.args[0].replace(",", "."))
-        if value <= 0:
-            raise ValueError
-    except (IndexError, ValueError):
-        await reply(ctx, f"Size 1 trong lệnh kênh = {c.state['size_unit']:g} USDT. Đổi bằng: /unit 1000")
-        return
-    c.state.set(size_unit=value)
-    await reply(ctx, f"Đã đặt: size 1 trong lệnh kênh = {value:g} USDT.")
-
-
-# ---------------------------------------------------------------- nghe kênh
-async def handle_channel_text(app: Application, msg_id: int, text: str, age: float, source: str) -> None:
-    c: Core = app.bot_data["core"]
-    cmd = signals.parse_command(text)
-    if not cmd or msg_id in c.seen:
-        return
-    c.seen.append(msg_id)
-    first = text.strip().splitlines()[0]
-    if age > signals.SIGNAL_MAX_AGE:
-        log.info("Bỏ qua lệnh cũ (%.0fs): %s", age, first)
-        return
-    if not c.state["running"]:
-        log.info("Bot đang DỪNG — bỏ qua lệnh: %s", first)
-        return
-    if cmd["size"] is None:
-        log.info("Bỏ qua '%s': lệnh thiếu size/tp/sl", first)
-        return
-    await execute(app, cmd["coin"], cmd["size"] * float(c.state["size_unit"]), cmd["tp"], cmd["sl"], "BUY", source)
-
-
-async def on_channel_post(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    """Bot là admin của kênh phát lệnh -> nhận tin trực tiếp."""
-    post = update.channel_post
-    if not post:
-        return
-    num_id, uname = signals.chan_norm(core(ctx).state["channel"])
-    chat = post.chat
-    if (num_id and chat.id == num_id) or (uname and (chat.username or "").lower() == uname):
-        await handle_channel_text(ctx.application, post.message_id, post.text or "",
-                                  time.time() - post.date.timestamp(), "kênh-bot")
-
-
-async def web_listen_loop(app: Application) -> None:
-    """Kênh công khai: đọc trang xem trước t.me/s/<kênh> mỗi giây (không cần đăng nhập Telegram)."""
-    c: Core = app.bot_data["core"]
-    cur, last_id = None, None
-    async with httpx.AsyncClient(timeout=6, headers={"User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"}) as http:
-        while True:
-            await asyncio.sleep(POLL_INTERVAL)
-            num_id, uname = signals.chan_norm(c.state["channel"])
-            if not uname:
-                c.listen.update(mode="bot" if num_id else "none", ok=bool(num_id), err="")
-                cur = None
-                continue
-            if uname != cur:
-                cur, last_id = uname, None
-            c.listen["mode"] = "web"
-            try:
-                posts = signals.parse_preview((await http.get(f"https://t.me/s/{uname}")).text)
-                if not posts:
-                    c.listen.update(ok=False, err="không đọc được kênh (kênh riêng tư, sai tên, hoặc tắt xem trước)")
-                    continue
-                c.listen.update(ok=True, err="")
-                if last_id is None:        # lần đầu: chỉ ghi mốc, không vào lệnh cũ
-                    last_id = posts[-1][0]
-                    log.info("Đang nghe kênh công khai @%s (tin mới nhất #%s)", uname, last_id)
-                    continue
-                for mid, text, ts in posts:
-                    if mid > last_id:
-                        last_id = mid
-                        await handle_channel_text(app, mid, text, time.time() - ts, "kênh")
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                c.listen.update(ok=False, err=type(exc).__name__)
 
 
 # ---------------------------------------------------------------- quản lý API key
@@ -567,15 +435,10 @@ async def post_init(app: Application) -> None:
         log.info("Đã tải %s hợp đồng USDT perp (%s)", await c.market.load(), c.cfg.env)
     except Exception as exc:
         log.warning("Chưa tải được danh sách hợp đồng (%s), sẽ thử lại khi có lệnh", type(exc).__name__)
-    app.bot_data["listen_task"] = asyncio.create_task(web_listen_loop(app))
-    await say(app, f"🤖 Bot v{VERSION} đã khởi động ({c.cfg.env}) — "
-                   f"{'🟢 ĐANG CHẠY' if c.state['running'] else '🔴 ĐANG DỪNG'}, {len(c.accounts)} acc. /help để xem lệnh.")
+    await say(app, f"🤖 Bot v{VERSION} đã khởi động ({c.cfg.env}), {len(c.accounts)} acc. /help để xem lệnh.")
 
 
 async def post_shutdown(app: Application) -> None:
-    task = app.bot_data.get("listen_task")
-    if task:
-        task.cancel()
     c = app.bot_data.get("core")
     if c:
         await c.transport.aclose()
@@ -609,15 +472,13 @@ def build_application(cfg: Config, core_: Core | None = None) -> Application:
         conversation_timeout=300,
     ))
     for names, fn in (
-        (("help",), cmd_help), (("start",), cmd_start), (("stop",), cmd_stop),
+        (("help", "start"), cmd_help),
         (("status",), cmd_status), (("close",), cmd_close), (("lev",), cmd_lev),
         (("buy", "sell"), cmd_buy), (("buyall", "sellall"), cmd_buyall),
-        (("channel",), cmd_channel), (("unit",), cmd_unit),
         (("keys",), cmd_keys), (("checkkey",), cmd_checkkey), (("delkey",), cmd_delkey),
     ):
         app.add_handler(CommandHandler(list(names), fn, filters=owner))
     app.add_handler(CallbackQueryHandler(on_delete_button, pattern=r"^del(:|-cancel$)"))
-    app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POST, on_channel_post))
     app.add_handler(MessageHandler(owner & filters.COMMAND, cmd_help))
     return app
 
@@ -636,4 +497,4 @@ def main() -> None:
         log.warning("CHẾ ĐỘ CÀI ĐẶT: chưa có OWNER_CHAT_ID. Nhắn bất kỳ cho bot để lấy chat ID.")
     else:
         log.info("Bot v%s chạy cho chủ bot %s (%s)", VERSION, cfg.owner_chat_id, cfg.env)
-    app.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
+    app.run_polling(allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY], drop_pending_updates=True)

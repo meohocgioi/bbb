@@ -579,9 +579,8 @@ async def status_one(acc: Account) -> dict:
         return {"acc": acc.name, "error": explain(exc)}
 
 
-async def status_text(accounts: list[Account], running: bool, lev_label: str, channel: str) -> str:
-    lines = [f"Bot: {'🟢 ĐANG CHẠY' if running else '🔴 ĐANG DỪNG'} | Đòn bẩy: {lev_label}",
-             f"Kênh: {channel or 'chưa đặt (/channel)'}"]
+async def status_text(accounts: list[Account], lev_label: str) -> str:
+    lines = [f"Đòn bẩy: {lev_label}"]
     if not accounts:
         lines.append("Chưa có sub account nào. Dùng /addkey để thêm.")
         return "\n".join(lines)

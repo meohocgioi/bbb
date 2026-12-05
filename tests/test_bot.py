@@ -149,40 +149,29 @@ async def test_stale_trade_commands_are_ignored(rig):
     assert not rig.fake.accounts["KEY-1-000000000000"].positions
 
 
-async def test_lev_channel_unit_settings(rig):
+async def test_lev_setting(rig):
     await bot.cmd_lev(upd("/lev x10"), ctx_of(rig, ["x10"]))
     assert rig.core.state.lev_mode() == ("lev", 10.0)
     await bot.cmd_lev(upd("/lev 500"), ctx_of(rig, ["500"]))
     assert rig.core.state.lev_mode() == ("lev", 10.0)
     await bot.cmd_lev(upd("/lev auto"), ctx_of(rig, ["auto"]))
     assert rig.core.state.lev_mode() is None
-    await bot.cmd_channel(upd(""), ctx_of(rig, ["https://t.me/MyChan"]))
-    assert rig.core.state["channel"] == "@mychan"
-    await bot.cmd_channel(upd(""), ctx_of(rig, ["-1001234"]))
-    assert rig.core.state["channel"] == "-1001234"
-    await bot.cmd_unit(upd(""), ctx_of(rig, ["500"]))
-    assert rig.core.state["size_unit"] == 500
 
 
-# ---- lệnh từ kênh ----
-async def test_channel_signal_rules(rig):
-    key = "KEY-1-000000000000"
-    rig.fake.add(key, balance=1000)
-    await add_key(rig, "Acc1", key)
-    pos = rig.fake.accounts[key].positions
-
-    await bot.handle_channel_text(rig.app, 1, "m #eth 1 10 2", 0, "kênh")       # bot đang dừng
-    assert not pos
-    rig.core.state.set(running=True)
-    await bot.handle_channel_text(rig.app, 1, "m #eth 1 10 2", 0, "kênh")       # tin đã thấy
-    await bot.handle_channel_text(rig.app, 2, "m #eth 1 10 2", 90, "kênh")      # tin cũ hơn 60 giây
-    await bot.handle_channel_text(rig.app, 3, "chào cả nhà", 0, "kênh")
-    await bot.handle_channel_text(rig.app, 4, "m #eth", 0, "kênh")              # thiếu size
-    assert not pos
-    await bot.handle_channel_text(rig.app, 5, "m #eth 1 10 2", 0, "kênh")       # size 1 = 1000 USDT
-    assert pos[("ETHUSDT", "BOTH")]["amt"] == pytest.approx(0.333)
-    await bot.handle_channel_text(rig.app, 5, "m #eth 1 10 2", 0, "kênh-bot")   # cùng tin qua đường khác
-    assert pos[("ETHUSDT", "BOTH")]["amt"] == pytest.approx(0.333)
+def test_channel_and_unit_features_are_gone(tmp_path):
+    app = bot.build_application(make_cfg(tmp_path))
+    names = {c for h in app.handlers[0] for c in getattr(h, "commands", ())}
+    assert not names & {"channel", "unit", "stop"}
+    listed = {c.command for c in bot.COMMANDS}
+    assert not listed & {"channel", "unit", "start", "stop"}
+    for name in ("cmd_channel", "cmd_unit", "web_listen_loop", "on_channel_post", "handle_channel_text"):
+        assert not hasattr(bot, name)
+    # bot không còn nhận tin đăng trong kênh
+    post = Update.de_json({"update_id": 1, "channel_post": {
+        "message_id": 5, "date": int(time.time()), "text": "m #eth 1 10 2",
+        "chat": {"id": -1001234, "type": "channel", "title": "x"}}}, app.bot)
+    app.bot._bot_user = User(1, "bot", True, username="test_bot")
+    assert not handled(app, post)
 
 
 # ---- chỉ chủ bot được điều khiển ----
