@@ -25,13 +25,13 @@ def test_complete_commands_have_one_reading():
 
 def test_missing_part_is_asked_for_not_guessed():
     p = parse_partial("/buy btc 3 2")
-    assert p["missing"] == ["size"] and (p["coin"], p["tp"], p["sl"], p["side"]) == ("BTC", 3, 2, "BUY")
+    assert p["missing"] == ["size"] and (p["coin"], p["tp"], p["sl"], p["side"]) == ("BTC", 3, 2, "Buy")
     assert fill_apply(p, "100") == ({"coin": "BTC", "size": 100.0, "tp": 3.0, "sl": 2.0}, None)
     assert fill_apply(p, "100 usdt")[0]["size"] == 100
     assert fill_apply(p, "abc")[1] and fill_apply(p, "100 5")[1] and fill_apply(p, "0")[1]
 
     p = parse_partial("/sell 100 3 2")
-    assert p["missing"] == ["coin"] and (p["size"], p["tp"], p["sl"], p["side"]) == (100, 3, 2, "SELL")
+    assert p["missing"] == ["coin"] and (p["size"], p["tp"], p["sl"], p["side"]) == (100, 3, 2, "Sell")
     assert fill_apply(p, "#eth")[0]["coin"] == "ETH" and fill_apply(p, "btcusdt")[0]["coin"] == "BTC" and fill_apply(p, "123")[1]
 
     p = parse_partial("/buy #eth 1000 5")

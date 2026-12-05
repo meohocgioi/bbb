@@ -32,7 +32,7 @@ SYMBOLS: set[str] = set()
 
 
 def side_vn(side: str) -> str:
-    return "Long" if side == "BUY" else "Short"
+    return "Long" if side == "Buy" else "Short"
 
 
 # ---------------------------------------------------------------- tên coin
@@ -120,9 +120,9 @@ def num_roles(x, side):
     if unit in ("", "usdt") and v > MIN_SIZE:
         r.add("size")
     if unit in ("", "pct") and v <= FILL_PCT_MAX:
-        if not (side == "SELL" and v >= 100):
+        if not (side == "Sell" and v >= 100):
             r.add("tp")
-        if not (side == "BUY" and v >= 100):
+        if not (side == "Buy" and v >= 100):
             r.add("sl")
     return r
 
@@ -132,9 +132,9 @@ def order_bad(side, allin, v):
     out, seq = [], ("TP SL" if allin else "size TP SL")
     if not allin and v.get("size") is not None and not v["size"] > 0:
         out.append(("size", "Size phải lớn hơn 0"))
-    if side == "BUY" and v.get("sl") is not None and v["sl"] >= 100:
+    if side == "Buy" and v.get("sl") is not None and v["sl"] >= 100:
         out.append(("sl", f"Long: SL phải nhỏ hơn 100% (bạn gõ {v['sl']:g}) — SL 100% nghĩa là giá về 0. Thứ tự các số: {seq}"))
-    if side == "SELL" and v.get("tp") is not None and v["tp"] >= 100:
+    if side == "Sell" and v.get("tp") is not None and v["tp"] >= 100:
         out.append(("tp", f"Short: TP phải nhỏ hơn 100% (bạn gõ {v['tp']:g}) — giá không thể giảm quá 100%. Thứ tự các số: {seq}"))
     return out
 
@@ -149,7 +149,7 @@ def parse_order(text):
     cmd = parts[0].split("@")[0].lower() if parts else ""
     if cmd not in ORDER_CMDS:
         return None
-    allin, side = cmd.endswith("all"), ("BUY" if cmd in ("/buy", "/buyall") else "SELL")
+    allin, side = cmd.endswith("all"), ("Buy" if cmd in ("/buy", "/buyall") else "Sell")
     fields = ["tp", "sl"] if allin else ["size", "tp", "sl"]
     eg, seq = ("5 3" if allin else "1000 5 3"), " ".join(FILL_LBL[f] for f in fields)
     p = {"cmd": cmd, "side": side, "allin": allin, "coin": None, "size": None, "tp": None, "sl": None,
@@ -179,7 +179,7 @@ def parse_order(text):
     p["coin"] = coins[0][1] if coins else None
     k, n = len(nums), len(fields)
     if k > n:
-        other = "/buy" if side == "BUY" else "/sell"
+        other = "/buy" if side == "Buy" else "/sell"
         if allin and coins:
             p["err"] = (f"{cmd} vào toàn bộ vốn nên không có size — chỉ cần 2 số: TP SL (bạn gõ {k} số). "
                         f"Muốn tự đặt size thì dùng {other}")
@@ -284,7 +284,7 @@ def fill_example(p):
 def fill_line(p, v=None):
     """Mô tả lệnh theo những gì đã có, vd 'Long BTC · 100 USDT · TP +3% · SL -2%' (v = giá trị sau khi điền)."""
     v = v or p
-    sg = ("+", "-") if p["side"] == "BUY" else ("-", "+")
+    sg = ("+", "-") if p["side"] == "Buy" else ("-", "+")
     bits = [f"{side_vn(p['side'])}" + (f" {v['coin']}" if v.get("coin") else "")]
     if p["allin"]:
         bits.append("toàn bộ vốn")

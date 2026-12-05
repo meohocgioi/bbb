@@ -16,7 +16,11 @@ Endpoint đã đối chiếu với tài liệu Binance (developers.binance.com),
   POST   /fapi/v1/algoOrder               TP / SL (lệnh điều kiện; từ 09/12/2025 Binance
                                           KHÔNG nhận STOP_MARKET / TAKE_PROFIT_MARKET qua
                                           /fapi/v1/order nữa, lỗi -4120)
-  GET    /fapi/v1/openAlgoOrders          TP / SL đang chờ
+  GET    /fapi/v1/openAlgoOrders          TP / SL / Trailing đang chờ
+  GET    /fapi/v1/allAlgoOrders           lịch sử lệnh điều kiện (lý do đóng: TP / SL / Trailing)
+  GET    /fapi/v1/allOrders               lịch sử lệnh (lý do đóng: tay / thanh lý / bot)
+  GET    /fapi/v1/income                  PnL đã chốt theo thời gian (cho /per)
+  GET    /fapi/v1/klines                  nến 1 phút (chart trong /status)
   DELETE /fapi/v1/algoOrder               huỷ một TP / SL
   DELETE /fapi/v1/algoOpenOrders          huỷ mọi TP / SL của một coin
   GET    /sapi/v1/account/apiRestrictions quyền của API key (host api.binance.com)
@@ -72,6 +76,7 @@ class Transport:
             limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=60),
         )
         self.offset_ms: int | None = None
+        self.used_weight: str | None = None
 
     async def aclose(self) -> None:
         await self.http.aclose()
@@ -94,9 +99,15 @@ class Transport:
             pass
         raise BinanceError(resp.status_code, code, msg)
 
+    def _seen(self, resp: httpx.Response) -> httpx.Response:
+        w = resp.headers.get("x-mbx-used-weight-1m")
+        if w:
+            self.used_weight = w     # hạn mức gọi API đã dùng trong phút này (2400 / phút mỗi IP)
+        return resp
+
     async def public(self, path: str, **params):
         resp = await self.http.get(f"{self.futures_url}{path}", params={k: v for k, v in params.items() if v is not None})
-        return self.parse(resp)
+        return self.parse(self._seen(resp))
 
     async def signed(self, method: str, base: str, path: str, key: str, secret: str, **params):
         if self.offset_ms is None:
@@ -105,7 +116,7 @@ class Transport:
             ts = int(time.time() * 1000) + (self.offset_ms or 0)
             query = build_query(params, secret, ts)
             url = httpx.URL(f"{base}{path}").copy_with(query=query.encode())
-            resp = await self.http.request(method, url, headers={"X-MBX-APIKEY": key})
+            resp = self._seen(await self.http.request(method, url, headers={"X-MBX-APIKEY": key}))
             try:
                 return self.parse(resp)
             except BinanceError as exc:
@@ -134,7 +145,7 @@ class Account:
         return await self.t.signed(method, self.t.futures_url, path, self._key, self._secret, **params)
 
     async def api_restrictions(self) -> dict | None:
-        """Quyền của key. Trả về None trên testnet (không có endpoint này)."""
+        """Quyền của key. Trả về None ở Demo Trading (không có endpoint này)."""
         if not self.t.sapi_url:
             return None
         return await self.t.signed(
@@ -144,7 +155,8 @@ class Account:
     async def account(self) -> dict:
         return await self._f("GET", "/fapi/v3/account")
 
-    async def positions(self, symbol: str | None = None) -> list:
+    async def position_risk(self, symbol: str | None = None) -> list:
+        """Position đang mở (dữ liệu thô của Binance): entryPrice, breakEvenPrice, markPrice, unRealizedProfit..."""
         rows = await self._f("GET", "/fapi/v3/positionRisk", symbol=symbol)
         return [p for p in rows if float(p.get("positionAmt") or 0) != 0]
 
@@ -162,6 +174,11 @@ class Account:
             if row.get("symbol") == symbol:
                 return row.get("brackets") or []
         return []
+
+    async def all_brackets(self) -> list:
+        """Bậc đòn bẩy của MỌI hợp đồng trong 1 lần gọi."""
+        data = await self._f("GET", "/fapi/v1/leverageBracket")
+        return [data] if isinstance(data, dict) else list(data or [])
 
     async def set_leverage(self, symbol: str, leverage: int) -> None:
         await self._f("POST", "/fapi/v1/leverage", symbol=symbol, leverage=int(leverage))
@@ -191,8 +208,32 @@ class Account:
             workingType=working_type, clientAlgoId=client_id,
         )
 
-    async def open_algo_orders(self, symbol: str) -> list:
+    async def algo_trailing(self, symbol, side, position_side, qty, rate, activate, client_id, working_type) -> dict:
+        """Trailing Stop trên sàn: giá hồi `rate`% từ đỉnh thì đóng `qty`. activate = None: bám ngay từ giá hiện tại.
+        Binance nhận callbackRate từ 0.1 đến 20; không dùng được closePosition với loại lệnh này."""
+        return await self._f(
+            "POST", "/fapi/v1/algoOrder",
+            algoType="CONDITIONAL", symbol=symbol, side=side, positionSide=position_side,
+            type="TRAILING_STOP_MARKET", quantity=qty, callbackRate=rate, activatePrice=activate,
+            reduceOnly=True if position_side == "BOTH" else None,
+            workingType=working_type, clientAlgoId=client_id,
+        )
+
+    async def open_algo_orders(self, symbol: str | None = None) -> list:
         return await self._f("GET", "/fapi/v1/openAlgoOrders", symbol=symbol)
+
+    async def all_algo_orders(self, symbol: str, **params) -> list:
+        """Lịch sử lệnh điều kiện của 1 coin (tối đa 7 ngày mỗi lần hỏi): actualOrderId = mã lệnh thật khi đã kích hoạt."""
+        return await self._f("GET", "/fapi/v1/allAlgoOrders", symbol=symbol, **params)
+
+    async def all_orders(self, symbol: str, **params) -> list:
+        return await self._f("GET", "/fapi/v1/allOrders", symbol=symbol, **params)
+
+    async def user_trades(self, symbol: str, **params) -> list:
+        return await self._f("GET", "/fapi/v1/userTrades", symbol=symbol, **params)
+
+    async def income(self, **params) -> list:
+        return await self._f("GET", "/fapi/v1/income", **params)
 
     async def cancel_algo(self, algo_id) -> dict:
         return await self._f("DELETE", "/fapi/v1/algoOrder", algoId=algo_id)

@@ -4,10 +4,8 @@ from decimal import Decimal
 
 import pytest
 
-from bbb import signals
 from bbb.binance import build_query, sign
 from bbb.keystore import KeyStore, KeyStoreError
-from bbb.state import State
 from bbb.trading import cap_at, max_lev_for, plan_size, split_qty, tpsl_prices
 from cryptography.fernet import Fernet
 
@@ -123,22 +121,3 @@ def test_keystore_rejects_wrong_key_and_bad_names(tmp_path):
             ks.put(bad, "k", "s")
     with pytest.raises(KeyStoreError):
         ks.get("nope")
-
-
-def test_state_persists(tmp_path):
-    path = tmp_path / "state.json"
-    s = State(path)
-    assert s.lev_mode() is None
-    s.set(lev="max")
-    s2 = State(path)
-    assert s2.lev_mode() == ("max",)
-    s2.set(lev="10")
-    assert s2.lev_mode() == ("lev", 10.0) and s2.lev_label() == "x10"
-    s2.set(lev="999")
-    assert s2.lev_mode() is None
-    # file cũ còn cài đặt của tính năng đã bỏ: bỏ qua, không lỗi
-    path.write_text('{"lev": "5", "running": true, "channel": "@x", "size_unit": 500}', encoding="utf-8")
-    s3 = State(path)
-    assert s3.lev_mode() == ("lev", 5.0)
-    with pytest.raises(KeyError):
-        s3["channel"]

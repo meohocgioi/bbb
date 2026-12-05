@@ -7,7 +7,8 @@ from pathlib import Path
 
 ENVS = {
     "mainnet": "https://fapi.binance.com",
-    "testnet": "https://testnet.binancefuture.com",
+    "demo": "https://demo-fapi.binance.com",       # Binance Demo Trading (tiền ảo) — tài liệu Binance 12/2026
+    "testnet": "https://demo-fapi.binance.com",    # tên cũ, cùng một nơi
 }
 # Endpoint kiểm tra quyền của API key (chỉ có trên mainnet)
 SAPI_URL = "https://api.binance.com"
@@ -75,7 +76,7 @@ def load_config() -> Config:
 
     env = os.environ.get("BINANCE_ENV", "mainnet").strip().lower() or "mainnet"
     if env not in ENVS:
-        raise ConfigError("BINANCE_ENV phải là mainnet hoặc testnet.")
+        raise ConfigError("BINANCE_ENV phải là mainnet hoặc demo.")
 
     return Config(
         telegram_token=token,

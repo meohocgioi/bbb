@@ -1,6 +1,6 @@
 # Hướng dẫn triển khai BBB (Binance Multi-Sub Copy)
 
-Làm lần lượt 8 bước. Nên chạy thử ở **testnet** (bước 8) trước khi dùng tiền thật.
+Làm lần lượt 8 bước. Nên chạy thử bằng **tiền ảo ở Binance Demo Trading** (bước 8) trước khi dùng tiền thật.
 
 ## 1. Tạo bot Telegram
 
@@ -62,7 +62,7 @@ nano .env
 | `TELEGRAM_BOT_TOKEN` | Token ở bước 1 |
 | `BOT_SECRET_KEY` | Khoá vừa in ra bằng `python -m bbb.genkey` |
 | `OWNER_CHAT_ID` | Để trống ở lần chạy đầu |
-| `BINANCE_ENV` | `mainnet` (tiền thật) hoặc `testnet` |
+| `BINANCE_ENV` | `mainnet` (tiền thật) hoặc `demo` (Binance Demo Trading, tiền ảo) |
 
 Lấy chat ID của bạn:
 
@@ -95,7 +95,17 @@ Nếu bot báo lỗi `-2015` khi thêm key: key sai, chưa bật Enable Futures,
 1. `/lev auto` (mặc định): bot chọn đòn bẩy thấp nhất vừa đủ mở size. Hoặc `/lev 10`, `/lev max`.
 2. Mở lệnh trên tất cả acc: `/buy #eth 1000 10 2` = Long ETHUSDT 1000 USDT, TP +10%, SL −2%. `/sell #eth 1000 10 2` mở Short.
 3. Vào max size: `/buyall #eth 10 2`, `/sellall #eth 10 2`. Mỗi acc dùng toàn bộ vốn khả dụng ở đòn bẩy max của coin, chừa khoảng 3% vốn và phí.
-4. Đóng hết: `/close`. Chỉ đóng một coin: `/close #eth`. Xem số dư và position: `/status`. Danh sách lệnh: `/help`.
+4. Đóng hết: `/close`. Chỉ đóng một coin: `/close #eth`. Danh sách lệnh: `/help`.
+5. `/status`: bảng position tự cập nhật (giống BabyBB). Nút bên dưới:
+   - **Close Order**: đóng 10 / 30 / 50 / 70 / 100% ngay, hoặc **Close Custom Size** (gõ số USDT, bot chia đều cho các acc).
+   - **Trailing Stop**: 1 / 2 / 3 / 5 / 10%, hoặc **Custom Trailing** (`3`, `3 20`, `3 all 4.10` = Callback% · Size USDT · giá kích hoạt). Toàn bộ size và Callback 0.1–20% thì đặt thẳng trên Binance (chạy cả khi bot tắt); một phần size hoặc Callback ngoài khoảng đó thì bot tự theo dõi mỗi giây.
+   - **Edit TP & SL**: TP / SL = entry ± 1 / 3 / 5 / 7 / 10%, Remove TP / SL, hoặc **Enter custom TP-SL** (`50 -5`, `50 +5`, `50 0`).
+   - **Order Template**: TP v1, TP v2, Part-TP v1 (như BabyBB). Mức nào giá đã vượt qua thì bot hỏi trước khi khớp ngay.
+   - Nhiều coin: bấm tên coin để ẩn / hiện bảng, bấm "N acc" để xem từng acc.
+6. `/per`: Performance 1 day / This week / This Month, nút Position History (bấm từng lệnh để xem chi tiết từng acc), biểu đồ balance.
+7. `/setting`: kiểu hiển thị /status (1m 📊 / Bar v1 / v2 / v3) và nhịp tự cập nhật. `/debug`: thông tin dò lỗi.
+8. Khi position bị đóng trên sàn (TP, SL, Trailing, thanh lý, hoặc bạn đóng tay trên app Binance), bot tự nhắn lý do, phí và PnL.
+9. `/update`: bot tự lấy bản mới nhất từ GitHub, chạy thử, khởi động lại và gửi change log. Bản mới lỗi lúc khởi động thì tự quay về bản cũ.
 
 **Bot không đoán ý bạn** (giống BabyBB 1.41.0). Lệnh chỉ có một cách hiểu thì bot mới vào; còn lại bot hỏi lại đúng phần chưa rõ:
 
@@ -129,16 +139,15 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-Cập nhật bản mới: `git pull`, `pip install -r requirements.txt`, rồi `sudo systemctl restart bbb` (hoặc `docker compose up -d --build`). API key và cài đặt nằm trong thư mục `data/` nên giữ nguyên.
+Cập nhật bản mới: gõ `/update` cho bot (cần cài bằng `git clone` và chạy bằng systemd, vì bot thoát với mã 42 để systemd chạy lại). Cách tay: `git pull`, `pip install -r requirements.txt`, `sudo systemctl restart bbb`. Chạy bằng Docker thì `/update` không dùng được: `git pull` rồi `docker compose up -d --build`. API key và cài đặt nằm trong thư mục `data/` nên giữ nguyên.
 
-## 8. Thử ở testnet trước
+## 8. Thử bằng tiền ảo (Binance Demo Trading) trước
 
-1. Tạo tài khoản và API key tại [Binance Futures Testnet](https://testnet.binancefuture.com).
-2. Đặt `BINANCE_ENV=testnet` trong `.env`, khởi động lại bot, `/addkey` bằng key testnet.
-3. Thử `/buy #btc 200 5 2`, `/status`, `/close`.
-4. Khi ổn: đổi lại `BINANCE_ENV=mainnet`, khởi động lại, `/delkey` key testnet và `/addkey` key thật.
+1. Đăng nhập [Binance Demo Trading](https://demo.binance.com) bằng tài khoản Binance, vào **API Management → Create API** để tạo key demo (key demo chỉ dùng được ở demo, key thật chỉ dùng được ở mainnet).
+2. Chạy một bản bot riêng với `BINANCE_ENV=demo`, `DATA_DIR` riêng và **một bot Telegram riêng** (token khác: một token chỉ chạy được một bot).
+3. `/addkey` bằng key demo, rồi thử `/buy #eth 200 5 2`, `/status` và các nút, `/close`, `/per`.
 
-Trên testnet bot không kiểm tra được quyền rút tiền của key (Binance không có endpoint đó ở testnet).
+Ở demo bot không kiểm tra được quyền rút tiền của key (Binance không có endpoint đó ở demo).
 
 ## Bảo mật và sao lưu
 
@@ -149,12 +158,14 @@ Trên testnet bot không kiểm tra được quyền rút tiền của key (Bina
 
 ## Khác gì so với BabyBB (bản Bybit)
 
-Giữ nguyên: cú pháp lệnh bot (`/buy`, `/sell`, `/buyall`, `/sellall`, `/close`, `/status`), cách đọc lệnh "không đoán" và hỏi lại phần còn thiếu của bản 1.40.0 và 1.41.0, cách chọn đòn bẩy (`/lev auto | N | max`), `/buyall` chừa khoảng 3% vốn và phí, tự giảm size khi vượt giới hạn, tự chia lệnh quá lớn, không vào trùng khi mất mạng.
+Giữ nguyên: mọi lệnh và nút của BabyBB 1.41.0 (trừ phần nghe kênh), cách đọc lệnh "không đoán", cách chọn đòn bẩy, `/buyall` chừa khoảng 3% vốn và phí, tự giảm size khi vượt giới hạn, tự chia lệnh quá lớn, không vào trùng khi mất mạng, `/status` tự cập nhật với chart và Health Bar, `/per`, Order Template, Trailing Stop, `/setting`, `/debug`, `/update`, báo khi TP / SL / thanh lý / đóng tay.
 
 Khác vì Binance khác Bybit:
 
-- TP/SL là hai lệnh điều kiện riêng (đóng toàn bộ position), gửi qua Algo Order API `POST /fapi/v1/algoOrder`. Từ 09/12/2025 Binance không nhận TP/SL qua `/fapi/v1/order` nữa (lỗi `-4120`).
-- TP/SL được đặt **sau khi lệnh khớp**, theo giá entry thực tế, nên có khoảng dưới một giây position chưa có TP/SL. Nếu giá đã chạy qua mức SL/TP, bot báo rõ là chưa đặt được.
+- TP / SL là hai lệnh điều kiện riêng đóng toàn bộ position (`TAKE_PROFIT_MARKET` / `STOP_MARKET`), gửi qua Algo Order API `POST /fapi/v1/algoOrder`; từ 09/12/2025 Binance không nhận TP / SL qua `/fapi/v1/order` nữa (lỗi `-4120`). Bot đặt TP / SL sau khi lệnh khớp, theo entry thực tế. Mức đã bị giá vượt qua thì bot từ chối trước khi gỡ lệnh cũ, nên không bao giờ làm mất SL đang có.
+- Trailing Stop trên sàn là lệnh `TRAILING_STOP_MARKET` với Callback Rate 0.1–20% (Bybit dùng khoảng cách giá). Ngoài khoảng đó, hoặc chỉ một phần size, bot tự theo dõi.
+- Binance không có bảng "closed PnL" như Bybit: phí, PnL và Position History được tính lại từ các lần khớp lệnh (`/fapi/v1/userTrades`), lý do đóng lấy từ lịch sử lệnh và lệnh điều kiện.
+- Khi position đóng hết mà TP / SL / Trailing do bot đặt còn treo, bot tự gỡ.
 - Coin giá rất nhỏ trên Binance có tiền tố `1000` (ví dụ `#pepe` → `1000PEPEUSDT`), bot tự tìm.
 
-Không có trong bản này (so với BabyBB 1.41.0): nghe lệnh từ kênh Telegram (`m #coin size tp sl`, `/start`, `/stop`), giao diện web, `/status` tự cập nhật kèm chart và Health Bar, `/per` và Position History, Order Template (TP v1/v2, Part-TP), Trailing Stop, Edit TP/SL và đóng một phần bằng nút bấm, gửi lệnh qua WebSocket, `/update`, `/setting`, `/debug`.
+Không có trong bản này: nghe lệnh từ kênh Telegram (`m #coin size tp sl`, `/start`, `/stop`, `/channel`, `/unit`, đã bỏ theo yêu cầu), giao diện web (mọi thứ làm qua Telegram, kể cả API key), gửi lệnh qua WebSocket (Binance không cần: lệnh REST đã nhanh, xem `/debug`).
