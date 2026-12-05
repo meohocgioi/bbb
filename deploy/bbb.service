@@ -1,0 +1,20 @@
+# Sao chép vào /etc/systemd/system/bbb.service, sửa User và đường dẫn cho đúng máy bạn.
+[Unit]
+Description=BBB - Binance Multi-Sub Copy bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bbb
+WorkingDirectory=/home/bbb/bbb
+ExecStart=/home/bbb/bbb/.venv/bin/python -m bbb
+Restart=always
+RestartSec=5
+# Giảm quyền của tiến trình
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
