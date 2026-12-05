@@ -1,0 +1,10 @@
+# Bí mật và dữ liệu chạy thật: KHÔNG commit
+.env
+data/
+*.enc
+
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
