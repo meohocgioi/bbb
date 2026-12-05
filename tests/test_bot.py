@@ -16,10 +16,20 @@ OWNER = 111
 
 class FakeBot:
     def __init__(self):
-        self.sent = []
+        self.sent, self.markups, self.stripped = [], {}, []
 
     async def send_message(self, chat_id, text, **kw):
         self.sent.append((chat_id, text))
+        mid = 100 + len(self.sent)
+        self.markups[mid] = kw.get("reply_markup")
+        return SimpleNamespace(message_id=mid)
+
+    async def edit_message_reply_markup(self, chat_id, message_id, reply_markup=None):
+        self.stripped.append(message_id)
+
+    @property
+    def last_id(self):
+        return 100 + len(self.sent)
 
     @property
     def text(self):
@@ -131,10 +141,10 @@ async def test_buy_command_end_to_end_and_close(rig):
         rig.fake.add(f"KEY-{i}-000000000000")
         await add_key(rig, f"Acc{i}", f"KEY-{i}-000000000000")
     rig.app.bot.sent.clear()
-    await bot.cmd_buy(upd("/buy #eth 300 10 2"), ctx_of(rig))
+    await bot.cmd_order(upd("/buy #eth 300 10 2"), ctx_of(rig))
     assert rig.app.bot.text.count("✅") == 2
-    await bot.cmd_buy(upd("/buy #eth 300"), ctx_of(rig))
-    assert "Sai cú pháp" in rig.app.bot.text
+    await bot.cmd_order(upd("/buy #eth 300 10 2 1"), ctx_of(rig))
+    assert "Sai cú pháp — Thừa số" in rig.app.bot.text and "Dùng: /buy #coin size tp sl" in rig.app.bot.text
     rig.app.bot.sent.clear()
     await bot.cmd_close(upd("/close"), ctx_of(rig))
     assert rig.app.bot.text.count("✅") == 2
@@ -144,8 +154,10 @@ async def test_buy_command_end_to_end_and_close(rig):
 async def test_stale_trade_commands_are_ignored(rig):
     rig.fake.add("KEY-1-000000000000")
     await add_key(rig, "Acc1", "KEY-1-000000000000")
-    await bot.cmd_buy(upd("/buy #eth 300 10 2", age=500), ctx_of(rig))
-    await bot.cmd_buyall(upd("/buyall #eth 10 2", age=500), ctx_of(rig))
+    await bot.cmd_order(upd("/buy #eth 300 10 2", age=500), ctx_of(rig))
+    await bot.cmd_order(upd("/buyall #eth 10 2", age=500), ctx_of(rig))
+    await bot.cmd_order(upd("/buy eth 10 2", age=500), ctx_of(rig))
+    assert rig.core.fill is None
     assert not rig.fake.accounts["KEY-1-000000000000"].positions
 
 
@@ -192,11 +204,12 @@ def handled(app, update):
 def test_only_owner_in_private_chat_is_handled(tmp_path):
     app = bot.build_application(make_cfg(tmp_path))
     app.bot._bot_user = User(1, "bot", True, username="test_bot")
-    for text in ("/buy #eth 1000 10 2", "/close", "/addkey", "/keys", "/start", "/delkey Acc1", "hello"):
+    assert len(app.handlers[-1]) == 1 and not app.handlers[-1][0].check_update(message_update(app, 999, "/buy"))
+    for text in ("/buy #eth 1000 10 2", "/close", "/addkey", "/keys", "/start", "/delkey Acc1", "hello", "1000"):
         assert not handled(app, message_update(app, 999, text)), text
         assert not handled(app, message_update(app, OWNER, text, "group", -500)), text
         assert not handled(app, message_update(app, 999, text, "group", OWNER)), text
-    for text in ("/buy #eth 1000 10 2", "/close", "/addkey", "/keys", "/start", "/unknown"):
+    for text in ("/buy #eth 1000 10 2", "/close", "/addkey", "/keys", "/start", "/unknown", "1000"):
         assert handled(app, message_update(app, OWNER, text)), text
 
 
@@ -210,3 +223,145 @@ def test_setup_mode_only_reports_chat_id(tmp_path):
 def test_chunks():
     parts = bot.chunks("\n".join(["x" * 100] * 100), 1000)
     assert all(len(p) <= 1000 for p in parts) and "".join(parts).count("x") == 10000
+
+
+# ---- không đoán: hỏi lại phần còn thiếu (BabyBB 1.40.0 / 1.41.0) ----
+@pytest.fixture
+async def one_acc(rig):
+    rig.fake.add("KEY-1-000000000000", balance=1000)
+    await add_key(rig, "Acc1", "KEY-1-000000000000")
+    rig.app.bot.sent.clear()
+    rig.pos = rig.fake.accounts["KEY-1-000000000000"].positions
+    return rig
+
+
+def button(rig, data, mid, user=OWNER):
+    answers = []
+
+    async def answer(text=None, show_alert=False):
+        answers.append(text)
+
+    async def strip(reply_markup=None):
+        rig.app.bot.stripped.append(mid)
+    q = SimpleNamespace(data=data, from_user=SimpleNamespace(id=user), message=SimpleNamespace(message_id=mid),
+                        answer=answer, edit_message_reply_markup=strip)
+    return SimpleNamespace(callback_query=q), answers
+
+
+async def test_incomplete_order_asks_then_executes_on_answer(one_acc):
+    rig = one_acc
+    await bot.cmd_order(upd("/buy eth 3 2"), ctx_of(rig))
+    assert not rig.pos and rig.core.fill["missing"] == ["size"]
+    assert "bạn chưa điền size" in rig.app.bot.text
+    labels = [b.text for b in rig.app.bot.markups[rig.app.bot.last_id].inline_keyboard[0]]
+    assert labels == ["✏️ Điền size", "✖️ Huỷ"]
+
+    await bot.on_text(upd("abc"), ctx_of(rig))                       # trả lời sai -> hỏi lại, chưa vào lệnh
+    assert not rig.pos and rig.core.fill and "size phải là số" in rig.app.bot.text
+    await bot.on_text(upd("300"), ctx_of(rig))
+    assert rig.core.fill is None and rig.pos[("ETHUSDT", "BOTH")]["amt"] == pytest.approx(0.1)
+    assert "✅ Acc1: Long" in rig.app.bot.text
+
+
+async def test_ambiguous_order_is_not_executed(one_acc):
+    rig = one_acc
+    await bot.cmd_order(upd("/buy eth 50 5"), ctx_of(rig))           # 50 là size hay TP?
+    assert not rig.pos and rig.core.fill["missing"] == ["size", "tp", "sl"] and "không đoán" in rig.app.bot.text
+    await bot.on_text(upd("300 10 2"), ctx_of(rig))
+    assert rig.pos[("ETHUSDT", "BOTH")]["amt"] == pytest.approx(0.1)
+
+
+async def test_buyall_missing_coin_and_digit_coin(one_acc):
+    rig = one_acc
+    await bot.cmd_order(upd("/buyall 10 2"), ctx_of(rig))
+    assert rig.core.fill["missing"] == ["coin"]
+    await bot.on_text(upd("4"), ctx_of(rig))                         # số không bao giờ là coin
+    assert not rig.pos and "#4" in rig.app.bot.text
+    await bot.on_text(upd("#4"), ctx_of(rig))
+    assert ("4USDT", "BOTH") in rig.pos
+
+    rig.app.bot.sent.clear()
+    await bot.cmd_order(upd("/buy 4 1000 5 3"), ctx_of(rig))
+    assert "Sai cú pháp" in rig.app.bot.text and "#4" in rig.app.bot.text and rig.core.fill is None
+
+
+async def test_fill_cancel_word_button_command_and_expiry(one_acc):
+    rig = one_acc
+    await bot.cmd_order(upd("/buy eth 3 2"), ctx_of(rig))
+    ask = rig.app.bot.last_id
+    await bot.on_text(upd("ko"), ctx_of(rig))                        # "ko" = huỷ, không phải coin
+    assert rig.core.fill is None and "Đã huỷ lệnh /buy" in rig.app.bot.text and ask in rig.app.bot.stripped
+    await bot.on_text(upd("300"), ctx_of(rig))                       # không còn lệnh dở: số lẻ bị bỏ qua
+    assert not rig.pos
+
+    await bot.cmd_order(upd("/sell eth 3 2"), ctx_of(rig))
+    u, answers = button(rig, "fillx", rig.app.bot.last_id)
+    await bot.on_fill_button(u, ctx_of(rig))
+    assert rig.core.fill is None and "Đã huỷ" in answers[0]
+
+    await bot.cmd_order(upd("/buy eth 3 2"), ctx_of(rig))
+    await bot.on_command_first(upd("/status"), ctx_of(rig))          # gõ lệnh khác -> huỷ lệnh dở
+    assert rig.core.fill is None
+
+    await bot.cmd_order(upd("/buy eth 3 2"), ctx_of(rig))
+    rig.core.fill["t"] -= 200                                        # quá 2 phút
+    await bot.on_text(upd("300"), ctx_of(rig))
+    assert rig.core.fill is None and not rig.pos and "quá 2 phút" in rig.app.bot.text
+
+
+async def test_fill_button_opens_prompt_and_ignores_strangers(one_acc):
+    rig = one_acc
+    await bot.cmd_order(upd("/buy eth 3 2"), ctx_of(rig))
+    ask = rig.app.bot.last_id
+    u, _ = button(rig, "fillx", ask, user=999)                       # người lạ bấm nút
+    await bot.on_fill_button(u, ctx_of(rig))
+    assert rig.core.fill is not None
+    u, _ = button(rig, "fill", ask)
+    await bot.on_fill_button(u, ctx_of(rig))
+    assert "Gõ size cho lệnh Long ETH" in rig.app.bot.text and len(rig.core.fill["mids"]) == 2
+    u, answers = button(rig, "fill", 5)                              # nút của tin cũ
+    await bot.on_fill_button(u, ctx_of(rig))
+    assert "Hết hạn" in answers[0]
+    await bot.on_text(upd("300"), ctx_of(rig))
+    assert rig.pos[("ETHUSDT", "BOTH")]["amt"] == pytest.approx(0.1)
+
+
+async def test_close_only_one_coin_and_never_guess(one_acc):
+    rig = one_acc
+    await bot.cmd_order(upd("/buy eth 300 10 2"), ctx_of(rig))
+    await bot.cmd_order(upd("/buy pepe 100 10 2"), ctx_of(rig))
+    assert len(rig.pos) == 2
+    algo = rig.fake.accounts["KEY-1-000000000000"].algo
+    rig.app.bot.sent.clear()
+
+    for bad in ("/close 50", "/close 50%", "/close eth pepe", "/close ảb"):
+        await bot.cmd_close(upd(bad), ctx_of(rig))
+    assert len(rig.pos) == 2 and rig.app.bot.text.count("Chưa đóng gì cả") == 4
+
+    await bot.cmd_close(upd("/close btc"), ctx_of(rig))              # không có position BTC
+    assert len(rig.pos) == 2 and "Không có position BTC" in rig.app.bot.text and "Đang mở: 1000PEPE, ETH" in rig.app.bot.text
+
+    await bot.cmd_close(upd("/close pepe"), ctx_of(rig))             # chỉ đóng PEPE, ETH giữ nguyên cùng TP/SL
+    assert list(rig.pos) == [("ETHUSDT", "BOTH")] and "Market close position 1000PEPE" in rig.app.bot.text
+    assert {o["symbol"] for o in algo.values()} == {"ETHUSDT"} and len(algo) == 2
+
+    await bot.cmd_close(upd("/close"), ctx_of(rig))
+    assert not rig.pos and not algo
+
+
+async def test_unknown_coin_suggests_similar_names(one_acc):
+    rig = one_acc
+    await bot.cmd_order(upd("/buy ethf 300 10 2"), ctx_of(rig))
+    assert not rig.pos and "Tên gần giống đang có trên Binance: ETHFI" in rig.app.bot.text
+
+
+async def test_rounding_is_explained_not_blamed_on_margin(one_acc):
+    rig = one_acc
+    await bot.cmd_order(upd("/buy ethfi 25.95 10 2"), ctx_of(rig))   # bước 0.1 ETHFI: 25.95 -> 25.9, mất < 3%
+    assert "💡" not in rig.app.bot.text and "giảm size" not in rig.app.bot.text
+    rig.app.bot.sent.clear()
+    rig.fake.prices["ETHUSDT"] = 30000.0                             # bước 0.001 ETH ≈ 30 USDT
+    await bot.cmd_order(upd("/buy eth 55 10 2"), ctx_of(rig))
+    text = rig.app.bot.text
+    assert "✅" in text and "giảm size" not in text
+    assert "chỉ đặt được theo bội số 0.001 ETH" in text and "làm tròn xuống 0.001 ETH" in text and "Muốn 0.002 ETH" in text

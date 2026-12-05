@@ -95,7 +95,18 @@ Nếu bot báo lỗi `-2015` khi thêm key: key sai, chưa bật Enable Futures,
 1. `/lev auto` (mặc định): bot chọn đòn bẩy thấp nhất vừa đủ mở size. Hoặc `/lev 10`, `/lev max`.
 2. Mở lệnh trên tất cả acc: `/buy #eth 1000 10 2` = Long ETHUSDT 1000 USDT, TP +10%, SL −2%. `/sell #eth 1000 10 2` mở Short.
 3. Vào max size: `/buyall #eth 10 2`, `/sellall #eth 10 2`. Mỗi acc dùng toàn bộ vốn khả dụng ở đòn bẩy max của coin, chừa khoảng 3% vốn và phí.
-4. Đóng hết: `/close`. Xem số dư và position: `/status`. Danh sách lệnh: `/help`.
+4. Đóng hết: `/close`. Chỉ đóng một coin: `/close #eth`. Xem số dư và position: `/status`. Danh sách lệnh: `/help`.
+
+**Bot không đoán ý bạn** (giống BabyBB 1.41.0). Lệnh chỉ có một cách hiểu thì bot mới vào; còn lại bot hỏi lại đúng phần chưa rõ:
+
+- Gõ thiếu, ví dụ `/buy btc 3 2` (thiếu size) hoặc `/buy 100 3 2` (thiếu coin): bot nói thiếu gì và hiện nút **✏️ Điền** / **✖️ Huỷ**. Gõ phần còn thiếu vào ô chat là vào lệnh ngay. Lệnh điền dở hết hạn sau 2 phút; gõ lệnh khác, bấm Huỷ, hoặc gõ `ko` / `huỷ` / `cancel` thì huỷ.
+- Số chưa rõ nghĩa, ví dụ `/buy btc 50 5` (50 là size hay TP?): bot hỏi lại cả size, TP, SL thay vì tự chọn. Số từ 5 trở xuống không thể là size, số trên 100 không thể là TP/SL.
+- Số luôn là số, không bao giờ là coin. Coin tên toàn số phải có `#`, ví dụ `/buy #4 1000 5 3`.
+- Số kiểu `1.000` hoặc `1,000` (1000 hay 1?): bot hỏi lại. Long có SL từ 100% trở lên, Short có TP từ 100% trở lên: hỏi lại.
+- Có dấu `+` / `−`, tên coin dính dấu tiếng Việt, coin không đứng ngay sau lệnh, thừa số: bot báo rõ lý do và không vào lệnh.
+- Tên coin gõ được cả `btcusdt`, `btcusdt.p`; `pepe` tự thành `1000PEPE`. Không thấy coin thì bot gợi ý tên gần giống, không tự chọn.
+- `/close` kèm số hoặc nhiều chữ: bot **không đóng gì** và báo lại.
+- Size bị làm tròn xuống hơn 3% vì bước số lượng của coin: bot giải thích và gợi ý size để được thêm một bước.
 
 Lệnh gửi lúc bot đang tắt (cũ hơn 2 phút) bị bỏ qua, không vào lệnh trễ.
 
@@ -138,7 +149,7 @@ Trên testnet bot không kiểm tra được quyền rút tiền của key (Bina
 
 ## Khác gì so với BabyBB (bản Bybit)
 
-Giữ nguyên: cú pháp lệnh bot (`/buy`, `/sell`, `/buyall`, `/sellall`, `/close`, `/status`), cách chọn đòn bẩy (`/lev auto | N | max`), `/buyall` chừa khoảng 3% vốn và phí, tự giảm size khi vượt giới hạn, tự chia lệnh quá lớn, không vào trùng khi mất mạng.
+Giữ nguyên: cú pháp lệnh bot (`/buy`, `/sell`, `/buyall`, `/sellall`, `/close`, `/status`), cách đọc lệnh "không đoán" và hỏi lại phần còn thiếu của bản 1.40.0 và 1.41.0, cách chọn đòn bẩy (`/lev auto | N | max`), `/buyall` chừa khoảng 3% vốn và phí, tự giảm size khi vượt giới hạn, tự chia lệnh quá lớn, không vào trùng khi mất mạng.
 
 Khác vì Binance khác Bybit:
 
@@ -146,4 +157,4 @@ Khác vì Binance khác Bybit:
 - TP/SL được đặt **sau khi lệnh khớp**, theo giá entry thực tế, nên có khoảng dưới một giây position chưa có TP/SL. Nếu giá đã chạy qua mức SL/TP, bot báo rõ là chưa đặt được.
 - Coin giá rất nhỏ trên Binance có tiền tố `1000` (ví dụ `#pepe` → `1000PEPEUSDT`), bot tự tìm.
 
-Không có trong bản này (so với BabyBB 1.39.9): nghe lệnh từ kênh Telegram (`m #coin size tp sl`, `/start`, `/stop`), giao diện web, `/status` tự cập nhật kèm chart và Health Bar, `/per` và Position History, Order Template (TP v1/v2, Part-TP), Trailing Stop, Edit TP/SL và đóng một phần bằng nút bấm, gửi lệnh qua WebSocket, `/update`, `/setting`, `/debug`.
+Không có trong bản này (so với BabyBB 1.41.0): nghe lệnh từ kênh Telegram (`m #coin size tp sl`, `/start`, `/stop`), giao diện web, `/status` tự cập nhật kèm chart và Health Bar, `/per` và Position History, Order Template (TP v1/v2, Part-TP), Trailing Stop, Edit TP/SL và đóng một phần bằng nút bấm, gửi lệnh qua WebSocket, `/update`, `/setting`, `/debug`.

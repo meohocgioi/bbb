@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from . import signals
 from .binance import NET_ERR, Account, BinanceError, Transport
 
 log = logging.getLogger("bbb.trading")
@@ -118,12 +119,13 @@ class Market:
                 found[s.symbol] = s
         if found:
             self.symbols, self._loaded = found, time.time()
+            signals.SYMBOLS.clear()
+            signals.SYMBOLS.update(found)
         return len(found)
 
     async def resolve(self, coin: str) -> Symbol | None:
-        """#eth -> ETHUSDT. Coin giá rất nhỏ trên Binance có tiền tố 1000 (vd 1000PEPEUSDT)."""
-        coin = coin.upper().removesuffix("USDT")
-        names = (f"{coin}USDT", f"1000{coin}USDT")
+        """#eth -> ETHUSDT. ĐÚNG TÊN trước, rồi các kiểu Binance thêm số cho coin giá nhỏ (vd 1000PEPEUSDT)."""
+        names = signals.coin_cands(coin)
         if not any(n in self.symbols for n in names) and time.time() - self._loaded > 60:
             await self.load()     # coin mới niêm yết: tải lại danh sách (tối đa 1 lần / phút)
         for n in names:
@@ -227,6 +229,20 @@ def tpsl_prices(entry, side, tp, sl, tick: Decimal):
     if sl_px is not None and sl_px <= 0:
         sl_px = None
     return tp_px, sl_px
+
+
+def round_hint(sym: Symbol, price, notional) -> str | None:
+    """Sàn chỉ nhận số lượng theo bội số của 'bước' (BTC: 0.001 BTC). Size USDT đặt vào bị làm tròn XUỐNG theo bước đó;
+    mất trên 3% thì giải thích rõ và gợi ý size để được thêm 1 bước."""
+    px = D(price)
+    q = floor_step(D(notional) / px, sym.step)
+    got = float(q * px)
+    if q <= 0 or got >= float(notional) * 0.97:
+        return None
+    more = math.ceil(float((q + sym.step) * px) * 1.005)       # +0.5% dự phòng giá nhích
+    return (f"💡 {sym.base} chỉ đặt được theo bội số {fmt(sym.step)} {sym.base} (≈ {float(sym.step * px):,.2f} USDT) nên "
+            f"{notional:g} USDT được làm tròn xuống {fmt(q)} {sym.base} ≈ {got:,.2f} USDT. "
+            f"Muốn {fmt(q + sym.step)} {sym.base} thì đặt khoảng {more:g} USDT.")
 
 
 # ---------------------------------------------------------------- gửi lệnh
@@ -468,8 +484,10 @@ async def open_all(accounts: list[Account], market: Market, coin: str, notional,
     except (BinanceError, *NET_ERR) as exc:
         return f"❌ Chưa vào được lệnh {coin}: {explain(exc)}\n💡 Gửi lại lệnh sau vài giây.", False
     if sym is None:
+        near = signals.near_names(coin)
         return (f"❌ Không tìm thấy hợp đồng {coin}USDT trên Binance Futures\n"
-                "💡 Phải là hợp đồng USDT Perpetual đang giao dịch."), False
+                + (f"💡 Tên gần giống đang có trên Binance: {', '.join(near)}. Gõ lại đúng tên — bot không tự chọn thay bạn."
+                   if near else "💡 Kiểm tra lại tên coin: phải là hợp đồng USDT Perpetual đang giao dịch.")), False
     try:
         price = await market.price(sym.symbol)
     except (BinanceError, *NET_ERR) as exc:
@@ -484,17 +502,19 @@ async def open_all(accounts: list[Account], market: Market, coin: str, notional,
     head = f"{icon} [{source}] {what} {sym.symbol} | {size} | TP {sg[0]}{tp:g}% | SL {sg[1]}{sl:g}% | {ms}ms"
     if sym.symbol != f"{coin}USDT":
         head += f"\nℹ️ #{coin.lower()} trên Binance là hợp đồng {sym.symbol}"
-    return head + "\n" + "\n".join(res), any(r.startswith("✅") for r in res)
+    opened = any(r.startswith("✅") for r in res)
+    hint = round_hint(sym, price, notional) if opened and notional is not None else None
+    if hint and not any("giảm size còn" in r for r in res):
+        res = list(res) + [hint]
+    return head + "\n" + "\n".join(res), opened
 
 
 # ---------------------------------------------------------------- đóng lệnh
-async def close_one(acc: Account, market: Market) -> list[dict]:
-    """Market close mọi position của 1 acc, gỡ TP / SL còn treo. Trả về list kết quả."""
+async def close_one(acc: Account, market: Market, plist: list, only: str | None = None) -> list[dict]:
+    """Market close position của 1 acc (only = chỉ hợp đồng này), gỡ TP / SL còn treo. Trả về list kết quả."""
     rows: list[dict] = []
-    try:
-        plist = await acc.positions()
-    except Exception as exc:
-        return [{"acc": acc.name, "ok": False, "err": explain(exc)}]
+    if only:
+        plist = [p for p in plist if p["symbol"] == only]
 
     async def one(p):
         symbol, amt = p["symbol"], D(p["positionAmt"])
@@ -537,16 +557,53 @@ async def close_one(acc: Account, market: Market) -> list[dict]:
     return rows
 
 
-async def close_all(accounts: list[Account], market: Market) -> str:
+def coin_of(symbol: str) -> str:
+    return symbol[:-4] if symbol.endswith("USDT") else symbol
+
+
+def close_target(coin: str, open_symbols: set[str], market: Market) -> str:
+    """/close <coin> -> hợp đồng cần đóng: ưu tiên coin đang có position, rồi tên có trên sàn, cuối cùng là đúng tên đã gõ."""
+    cands = signals.coin_cands(coin)
+    for pool in (open_symbols, market.symbols):
+        for s in cands:
+            if s in pool:
+                return s
+    return cands[0]
+
+
+async def close_all(accounts: list[Account], market: Market, coin: str | None = None) -> str:
+    """Market close toàn bộ position; coin != None: CHỈ đóng coin đó."""
     t0 = time.time()
     if not accounts:
         return "❌ Chưa có sub account nào"
-    res = await asyncio.gather(*(close_one(a, market) for a in accounts))
-    rows = [r for acc_rows in res for r in acc_rows]
+
+    async def fetch(a):
+        try:
+            return await a.positions()
+        except Exception as exc:
+            return exc
+    fetched = await asyncio.gather(*(fetch(a) for a in accounts))
+    failed = [{"acc": a.name, "ok": False, "err": explain(f)} for a, f in zip(accounts, fetched) if isinstance(f, Exception)]
+    live = [(a, f) for a, f in zip(accounts, fetched) if not isinstance(f, Exception)]
+    only = None
+    if coin is not None:
+        open_syms = {p["symbol"] for _, plist in live for p in plist}
+        only = close_target(coin, open_syms, market)
+        if only not in open_syms:
+            others = sorted(coin_of(x) for x in open_syms)
+            text = f"⚠️ Không có position {coin_of(only)} đang mở — chưa đóng gì."
+            if others:
+                text += f"\nĐang mở: {', '.join(others)}. Gõ /close để đóng tất cả."
+            for r in failed:
+                text += f"\n❌ {r['acc']}: {r['err']}"
+            return text
+    res = await asyncio.gather(*(close_one(a, market, plist, only) for a, plist in live))
+    rows = failed + [r for acc_rows in res for r in acc_rows]
     ms = int((time.time() - t0) * 1000)
     if not rows:
         return "Không có position nào đang mở."
-    lines, total, fee = [f"🛑 Market close toàn bộ position | {ms}ms"], 0.0, 0.0
+    title = f"position {coin_of(only)}" if only else "toàn bộ position"
+    lines, total, fee = [f"🛑 Market close {title} | {ms}ms"], 0.0, 0.0
     for r in rows:
         if "symbol" not in r:
             lines.append(f"❌ {r['acc']}: {r['err']}")

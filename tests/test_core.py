@@ -28,16 +28,6 @@ def test_build_query_signs_the_encoded_payload_and_lowercases_bools():
     assert sig == sign("k", payload)
 
 
-# ---- cú pháp lệnh giữ nguyên như BabyBB ----
-def test_parse_bot_commands():
-    assert signals.parse_buy("/buy #eth 1000 10 2") == {"coin": "ETH", "size": 1000.0, "tp": 10.0, "sl": 2.0}
-    assert signals.parse_buy("/sell@my_bot eth 1000 10 2")["coin"] == "ETH"
-    assert signals.parse_buy("/buy #eth 0 10 2") is None
-    assert signals.parse_buy("/buy #eth 1000") is None
-    assert signals.parse_allin("/buyall #evaa 10 2") == {"coin": "EVAA", "tp": 10.0, "sl": 2.0}
-    assert signals.parse_allin("/sellall #evaa 10") is None
-
-
 # ---- tính đòn bẩy / size ----
 def test_auto_leverage_is_lowest_that_fits():
     assert plan_size(BR, 100, 1000) == (11, 1000.0)      # 1000 / (100 × 0.95) → x11

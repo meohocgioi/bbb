@@ -9,7 +9,7 @@ import logging
 import time
 from html import escape
 
-from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import (
@@ -29,7 +29,7 @@ from .config import Config, ConfigError, load_config
 from .keystore import NAME_RE, KeyStore, KeyStoreError
 from .state import State
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 log = logging.getLogger("bbb")
 
 ASK_KEY, ASK_SECRET = range(2)
@@ -37,12 +37,13 @@ TELEGRAM_LIMIT = 4000
 
 HELP_ITEMS = [
     ("/status", "Xem số dư, position và PnL từng acc"),
-    ("/buy #coin size tp sl", "Mở Long ngay trên tất cả acc. size = USDT, tp/sl = % so với entry. Vd: /buy #eth 1000 10 2"),
+    ("/buy #coin size tp sl", "Mở Long ngay trên tất cả acc. size = USDT, tp/sl = % so với entry. Vd: /buy #eth 1000 10 2. "
+                              "Gõ thiếu thì bot hỏi lại phần thiếu. Coin tên toàn số phải có #: /buy #4 1000 10 2"),
     ("/sell #coin size tp sl", "Mở Short ngay trên tất cả acc. Vd: /sell #eth 1000 10 2"),
     ("/buyall #coin tp sl", "Mở Long toàn bộ vốn mỗi acc với đòn bẩy max của coin. Vd: /buyall #eth 10 2"),
     ("/sellall #coin tp sl", "Mở Short toàn bộ vốn mỗi acc với đòn bẩy max của coin"),
     ("/lev auto | N | max", "Đòn bẩy cho /buy và /sell. auto = thấp nhất vừa đủ mở size"),
-    ("/close", "Market close toàn bộ position, báo phí và PnL"),
+    ("/close", "Market close toàn bộ position, báo phí và PnL. /close #btc = chỉ đóng BTC"),
     ("/addkey [tên]", "Thêm API key của một sub account"),
     ("/setkey tên", "Thay API key của acc đã có"),
     ("/delkey tên", "Xoá acc khỏi bot"),
@@ -65,6 +66,7 @@ class Core:
         self.market = trading.Market(self.transport)
         self.accounts: list[Account] = []
         self.lock = asyncio.Lock()            # mỗi lúc chỉ 1 thao tác vào / đóng lệnh
+        self.fill: dict | None = None         # lệnh vào đang điền dở (gõ thiếu / chưa rõ)
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -108,20 +110,23 @@ def chunks(text: str, limit: int = TELEGRAM_LIMIT) -> list[str]:
     return out or [""]
 
 
-async def say(app: Application, text: str, html: bool = False, **kwargs) -> None:
-    """Gửi tin cho chủ bot."""
+async def say(app: Application, text: str, html: bool = False, **kwargs) -> int | None:
+    """Gửi tin cho chủ bot. Trả về id của tin cuối cùng (None nếu không gửi được)."""
     owner = app.bot_data["core"].cfg.owner_chat_id
+    mid = None
     for part in chunks(text):
         try:
-            await app.bot.send_message(
+            msg = await app.bot.send_message(
                 owner, part, parse_mode=ParseMode.HTML if html else None,
                 disable_web_page_preview=True, **kwargs)
+            mid = getattr(msg, "message_id", None)
         except TelegramError as exc:
             log.warning("Không gửi được tin Telegram: %s", type(exc).__name__)
+    return mid
 
 
-async def reply(ctx: ContextTypes.DEFAULT_TYPE, text: str, html: bool = False, **kwargs) -> None:
-    await say(ctx.application, text, html, **kwargs)
+async def reply(ctx: ContextTypes.DEFAULT_TYPE, text: str, html: bool = False, **kwargs) -> int | None:
+    return await say(ctx.application, text, html, **kwargs)
 
 
 def too_old(update: Update) -> bool:
@@ -142,12 +147,26 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_close(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/close -> đóng TOÀN BỘ. /close btc -> CHỈ đóng BTC. Kiểu khác -> KHÔNG đóng gì, báo lại."""
     if too_old(update):
         return
     c = core(ctx)
-    log.info("Close all (từ Telegram)")
+    args = (update.effective_message.text or "").split()[1:]
+    coin = None
+    if args and [a.lower() for a in args] != ["all"]:
+        tk = signals.order_tok(args[0]) if len(args) == 1 else ("bad", "")
+        if tk[0] != "coin":                # số / % / nhiều chữ: không rõ ý -> KHÔNG đóng gì
+            text = ("⚠️ Chưa đóng gì cả — /close chỉ nhận 2 kiểu:\n"
+                    "• /close → đóng TOÀN BỘ position\n"
+                    "• /close btc → chỉ đóng BTC")
+            if len(args) == 1 and args[0].isascii() and args[0].isdigit() and args[0] + "USDT" in signals.SYMBOLS:
+                text += f"\n💡 Coin tên toàn số thì thêm #: /close #{args[0]}"
+            await reply(ctx, text)
+            return
+        coin = tk[1]
+    log.info("Close %s (từ Telegram)", coin or "all")
     async with c.lock:
-        text = await trading.close_all(c.accounts, c.market)
+        text = await trading.close_all(c.accounts, c.market, coin)
     await reply(ctx, text)
 
 
@@ -191,33 +210,133 @@ async def execute(app: Application, coin, notional, tp, sl, side, source, mode="
     await say(app, text)
 
 
-async def cmd_buy(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    if too_old(update):
-        return
-    text = update.effective_message.text or ""
-    cmd = text.split()[0].split("@")[0].lower()
-    b = signals.parse_buy(text)
-    if not b:
-        ex = ("Long ETHUSDT 1000 USDT, TP +10%, SL -2%" if cmd == "/buy"
-              else "Short ETHUSDT 1000 USDT, TP khi giá giảm 10%, SL khi giá tăng 2%")
-        await reply(ctx, f"Sai cú pháp. Dùng: {cmd} #coin size tp sl\nVí dụ: {cmd} #eth 1000 10 2 → {ex}")
-        return
-    await execute(ctx.application, b["coin"], b["size"], b["tp"], b["sl"],
-                  "BUY" if cmd == "/buy" else "SELL", cmd)
+USAGE = {
+    "/buy": ("/buy #coin size tp sl", "/buy #eth 1000 10 2 → Long ETHUSDT 1000 USDT, TP +10%, SL -2%"),
+    "/sell": ("/sell #coin size tp sl", "/sell #eth 1000 10 2 → Short ETHUSDT 1000 USDT, TP khi giá giảm 10%, SL khi giá tăng 2%"),
+    "/buyall": ("/buyall #coin tp sl", "/buyall #eth 10 2 → Long ETHUSDT toàn bộ vốn ở đòn bẩy max, TP +10%, SL -2%"),
+    "/sellall": ("/sellall #coin tp sl", "/sellall #eth 10 2 → Short ETHUSDT toàn bộ vốn ở đòn bẩy max, "
+                                         "TP khi giá giảm 10%, SL khi giá tăng 2%"),
+}
 
 
-async def cmd_buyall(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+async def run_order(app: Application, p: dict, v: dict) -> None:
+    """Vào lệnh đã đủ và chỉ có 1 cách hiểu. p = lệnh đã đọc, v = {coin, size, tp, sl}."""
+    if p["allin"]:
+        await execute(app, v["coin"], None, v["tp"], v["sl"], p["side"], p["cmd"], mode=("max",))
+    else:
+        await execute(app, v["coin"], v["size"], v["tp"], v["sl"], p["side"], p["cmd"])
+
+
+async def cmd_order(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/buy /sell /buyall /sellall. Không đoán: thiếu / chưa rõ thì hỏi lại đúng phần đó."""
     if too_old(update):
         return
-    text = update.effective_message.text or ""
-    cmd = text.split()[0].split("@")[0].lower()
-    a = signals.parse_allin(text)
-    if not a:
-        await reply(ctx, f"Sai cú pháp. Dùng: {cmd} #coin tp sl\n"
-                         f"Ví dụ: {cmd} #eth 10 2 → toàn bộ vốn mỗi acc ở đòn bẩy max của coin")
+    p = signals.parse_order(update.effective_message.text or "")
+    if p is None:
         return
-    await execute(ctx.application, a["coin"], None, a["tp"], a["sl"],
-                  "BUY" if cmd == "/buyall" else "SELL", cmd, mode=("max",))
+    if p["err"] is not None:
+        usage, example = USAGE[p["cmd"]]
+        await reply(ctx, signals.order_why(p) + f"Dùng: {usage}\nVí dụ: {example}")
+        return
+    if p["missing"]:
+        await fill_ask(ctx.application, p)
+        return
+    await run_order(ctx.application, p, p)
+
+
+# ---------------------------------------------------------------- điền phần còn thiếu của lệnh
+async def fill_drop(app: Application) -> dict | None:
+    """Huỷ lệnh đang điền dở + gỡ nút của các tin hỏi."""
+    c: Core = app.bot_data["core"]
+    f, c.fill = c.fill, None
+    if f:
+        for mid in f.get("mids", ()):
+            try:
+                await app.bot.edit_message_reply_markup(c.cfg.owner_chat_id, mid, reply_markup=None)
+            except TelegramError:
+                pass
+    return f
+
+
+async def fill_ask(app: Application, p: dict, warn: str | None = None) -> None:
+    """Lệnh gõ thiếu / chưa rõ: báo lý do + nút để điền. Trong FILL_TTL giây, tin chữ kế tiếp = phần cần điền."""
+    c: Core = app.bot_data["core"]
+    started = p.get("t") or time.time()
+    await fill_drop(app)
+    kb = InlineKeyboardMarkup([[
+        InlineKeyboardButton(f"✏️ Điền {signals.fill_names(p['missing'])}", callback_data="fill"),
+        InlineKeyboardButton("✖️ Huỷ", callback_data="fillx"),
+    ]])
+    mid = await say(app, signals.fill_text(p, warn), reply_markup=kb)
+    c.fill = {**p, "t": started, "mids": [mid] if mid else []}
+
+
+async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Tin chữ (không phải lệnh) của chủ bot: phần còn thiếu của lệnh đang điền dở."""
+    app, c = ctx.application, core(ctx)
+    f = c.fill
+    text = (update.effective_message.text or "").strip()
+    if not f or not text or too_old(update):
+        return
+    if time.time() - f["t"] >= signals.FILL_TTL:
+        await fill_drop(app)
+        await reply(ctx, f"⌛ Lệnh {f['cmd']} đang điền dở đã quá {signals.FILL_TTL // 60} phút nên bị huỷ. Gõ lại lệnh đầy đủ.")
+        return
+    if signals.fill_cancel(text):
+        await fill_drop(app)
+        w = text.rstrip(".!").upper()
+        more = ""
+        if signals.COIN_TOK.match(w) and w + "USDT" in signals.SYMBOLS:
+            more = f" Muốn vào coin {w} thì gõ lệnh đầy đủ, vd {f['cmd']} {w.lower()} {'5 3' if f['allin'] else '1000 5 3'}."
+        await reply(ctx, f"✖️ Đã huỷ lệnh {f['cmd']} đang điền dở.{more}")
+        return
+    out, err = signals.fill_apply(f, text)
+    if err:
+        await fill_ask(app, f, err)
+        return
+    await fill_drop(app)
+    await run_order(app, f, out)
+
+
+async def on_command_first(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """Gõ lệnh khác (kể cả gõ lại lệnh đầy đủ) -> huỷ lệnh đang điền dở."""
+    await fill_drop(ctx.application)
+
+
+async def on_fill_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    app, c = ctx.application, core(ctx)
+    if not query.from_user or query.from_user.id != c.cfg.owner_chat_id:
+        await query.answer()
+        return
+    f = c.fill
+    mid = query.message.message_id if query.message else None
+    mine = bool(f) and mid in f.get("mids", ())
+    if query.data == "fillx":
+        if mine:
+            await fill_drop(app)
+            await query.answer(f"Đã huỷ lệnh {f['cmd']} đang điền dở")
+        else:
+            await query.answer("Lệnh này đã hết hạn hoặc đã huỷ")
+            await _strip_buttons(query)
+        return
+    if not mine or time.time() - f["t"] >= signals.FILL_TTL:
+        await query.answer(f"Hết hạn ({signals.FILL_TTL // 60} phút) — gõ lại lệnh đầy đủ", show_alert=True)
+        await _strip_buttons(query)
+        return
+    await query.answer()
+    miss = signals.fill_format(f["missing"])
+    m2 = await say(app, f"✏️ Gõ {miss} cho lệnh {signals.fill_line(f)}:",
+                   reply_markup=ForceReply(input_field_placeholder=f"{miss} — vd {signals.fill_example(f)}"[:64]))
+    if m2:
+        f["mids"].append(m2)
+
+
+async def _strip_buttons(query) -> None:
+    try:
+        await query.edit_message_reply_markup(reply_markup=None)
+    except TelegramError:
+        pass
 
 
 # ---------------------------------------------------------------- quản lý API key
@@ -474,11 +593,15 @@ def build_application(cfg: Config, core_: Core | None = None) -> Application:
     for names, fn in (
         (("help", "start"), cmd_help),
         (("status",), cmd_status), (("close",), cmd_close), (("lev",), cmd_lev),
-        (("buy", "sell"), cmd_buy), (("buyall", "sellall"), cmd_buyall),
+        (("buy", "sell", "buyall", "sellall"), cmd_order),
         (("keys",), cmd_keys), (("checkkey",), cmd_checkkey), (("delkey",), cmd_delkey),
     ):
         app.add_handler(CommandHandler(list(names), fn, filters=owner))
     app.add_handler(CallbackQueryHandler(on_delete_button, pattern=r"^del(:|-cancel$)"))
+    app.add_handler(CallbackQueryHandler(on_fill_button, pattern=r"^fillx?$"))
+    app.add_handler(MessageHandler(text, on_text))
+    # nhóm -1 chạy trước mọi lệnh: gõ lệnh khác thì huỷ lệnh đang điền dở
+    app.add_handler(MessageHandler(owner & filters.COMMAND, on_command_first), group=-1)
     app.add_handler(MessageHandler(owner & filters.COMMAND, cmd_help))
     return app
 

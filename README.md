@@ -26,9 +26,11 @@ python -m bbb                 # lần đầu: nhắn cho bot để lấy chat ID
 | `/buy #coin size tp sl` · `/sell …` | Mở Long / Short ngay. Vd `/buy #eth 1000 10 2` |
 | `/buyall #coin tp sl` · `/sellall …` | Toàn bộ vốn mỗi acc ở đòn bẩy max của coin |
 | `/lev auto \| N \| max` | Đòn bẩy cho `/buy` và `/sell` |
-| `/close` | Market close toàn bộ position |
+| `/close` · `/close #btc` | Market close toàn bộ position · chỉ đóng BTC |
 
 Bản này không nghe lệnh từ kênh Telegram: mọi lệnh do chủ bot gõ trực tiếp cho bot.
+
+**Bot không đoán** (theo BabyBB 1.41.0): lệnh chỉ có một cách hiểu thì mới vào. Gõ thiếu hoặc chưa rõ, ví dụ `/buy btc 3 2` (thiếu size) hay `/buy btc 50 5` (50 là size hay TP?), bot hỏi lại đúng phần đó kèm nút ✏️ Điền / ✖️ Huỷ; gõ phần còn thiếu là vào lệnh ngay. Số luôn là số: coin tên toàn số phải gõ `#4`.
 
 ## Kiểm thử
 

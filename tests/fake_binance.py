@@ -22,6 +22,18 @@ EXCHANGE_INFO = {"symbols": [
          {"filterType": "LOT_SIZE", "stepSize": "1", "minQty": "1", "maxQty": "100000000"},
          {"filterType": "MARKET_LOT_SIZE", "stepSize": "1", "minQty": "1", "maxQty": "50000000"},
          {"filterType": "MIN_NOTIONAL", "notional": "5"}]},
+    {"symbol": "4USDT", "status": "TRADING", "contractType": "PERPETUAL", "quoteAsset": "USDT", "baseAsset": "4",
+     "filters": [
+         {"filterType": "PRICE_FILTER", "tickSize": "0.00001"},
+         {"filterType": "LOT_SIZE", "stepSize": "1", "minQty": "1", "maxQty": "100000000"},
+         {"filterType": "MARKET_LOT_SIZE", "stepSize": "1", "minQty": "1", "maxQty": "50000000"},
+         {"filterType": "MIN_NOTIONAL", "notional": "5"}]},
+    {"symbol": "ETHFIUSDT", "status": "TRADING", "contractType": "PERPETUAL", "quoteAsset": "USDT", "baseAsset": "ETHFI",
+     "filters": [
+         {"filterType": "PRICE_FILTER", "tickSize": "0.0001"},
+         {"filterType": "LOT_SIZE", "stepSize": "0.1", "minQty": "0.1", "maxQty": "1000000"},
+         {"filterType": "MARKET_LOT_SIZE", "stepSize": "0.1", "minQty": "0.1", "maxQty": "500000"},
+         {"filterType": "MIN_NOTIONAL", "notional": "5"}]},
     {"symbol": "OLDUSDT", "status": "SETTLING", "contractType": "PERPETUAL", "quoteAsset": "USDT", "filters": []},
 ]}
 BRACKETS = [
@@ -47,7 +59,7 @@ class FakeAccount:
 class FakeBinance:
     def __init__(self):
         self.accounts: dict[str, FakeAccount] = {}
-        self.prices = {"ETHUSDT": 3000.0, "1000PEPEUSDT": 0.01}
+        self.prices = {"ETHUSDT": 3000.0, "1000PEPEUSDT": 0.01, "4USDT": 0.05, "ETHFIUSDT": 1.0}
         self.calls: list[tuple[str, str, dict]] = []
         self.fail_next: list[tuple[str, str, object]] = []   # (method, path, lỗi) dùng 1 lần
         self.drop_after_order = 0     # nhận lệnh xong thì "mất mạng" n lần
