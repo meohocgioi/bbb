@@ -126,7 +126,7 @@ async def bot(fake, tmp_path, monkeypatch):
     app.cfg.clear()
     app.cfg.update(json.loads(json.dumps(app.DEFAULT_CFG)))
     app.cfg.update(bot_token="123456:TEST", bot_owner_id=str(OWNER), env="mainnet")
-    for d in (app.status, app.instruments, app.risk_tiers, app.lev_cache, app.pos_dirty, app._per_cache, app._reason_cache, 
+    for d in (app.status, app.instruments, app.risk_tiers, app.lev_cache, app.sym_cfg, app.symcfg_ok, app.ws_trade, app.order_stat, app.lane_stat, app.pos_dirty, app._per_cache, app._reason_cache, 
               app.per_msgs, app._ignored):
         d.clear()
     for s in (app.own_orders, app.om_used, app._rz_tried, app._watch_seen):

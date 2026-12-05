@@ -158,7 +158,7 @@ Cập nhật bản mới: gõ `/update` cho bot (cần cài bằng `git clone` v
 
 ## Khác gì so với BabyBB (bản Bybit)
 
-Giữ nguyên: mọi lệnh và nút của BabyBB 1.41.0 (trừ phần nghe kênh), cách đọc lệnh "không đoán", cách chọn đòn bẩy, `/buyall` chừa khoảng 3% vốn và phí, tự giảm size khi vượt giới hạn, tự chia lệnh quá lớn, không vào trùng khi mất mạng, `/status` tự cập nhật với chart và Health Bar, `/per`, Order Template, Trailing Stop, `/setting`, `/debug`, `/update`, báo khi TP / SL / thanh lý / đóng tay.
+Giữ nguyên: mọi lệnh và nút của BabyBB 1.41.0 (trừ phần nghe kênh), cách đọc lệnh "không đoán", cách chọn đòn bẩy (kể cả giữ đòn bẩy đang có khi đã đủ), `/buyall` chừa khoảng 3% vốn và phí, các lớp tự xử lý lỗi khi vào lệnh của BabyBB 1.39.x (gửi lại khi sàn bận, hỏi lại theo mã lệnh khi mất mạng nên không vào trùng, gửi bù khi khớp thiếu, nâng đòn bẩy / giảm size khi thiếu ký quỹ, hạ đòn bẩy khi vượt bậc, chia lệnh quá lớn), tuỳ chọn gửi lệnh qua WebSocket trong `/setting`, `/status` tự cập nhật với chart và Health Bar, `/per`, Order Template, Trailing Stop, `/setting`, `/debug`, `/update`, báo khi TP / SL / thanh lý / đóng tay.
 
 Khác vì Binance khác Bybit:
 
@@ -167,5 +167,7 @@ Khác vì Binance khác Bybit:
 - Binance không có bảng "closed PnL" như Bybit: phí, PnL và Position History được tính lại từ các lần khớp lệnh (`/fapi/v1/userTrades`), lý do đóng lấy từ lịch sử lệnh và lệnh điều kiện.
 - Khi position đóng hết mà TP / SL / Trailing do bot đặt còn treo, bot tự gỡ.
 - Coin giá rất nhỏ trên Binance có tiền tố `1000` (ví dụ `#pepe` → `1000PEPEUSDT`), bot tự tìm.
+- Binance đặt Cross / Isolated và đòn bẩy riêng cho từng coin (Bybit theo cả tài khoản), nên `/lev max` liệt kê coin nào đang Isolated.
+- Binance không có địa chỉ API dự phòng như `api.bytick.com` của Bybit, nên không có lớp "đổi địa chỉ"; WebSocket gửi lệnh không dùng được ở Demo Trading (Binance không hỗ trợ), bot tự đi đường thường.
 
-Không có trong bản này: nghe lệnh từ kênh Telegram (`m #coin size tp sl`, `/start`, `/stop`, `/channel`, `/unit`, đã bỏ theo yêu cầu), giao diện web (mọi thứ làm qua Telegram, kể cả API key), gửi lệnh qua WebSocket (Binance không cần: lệnh REST đã nhanh, xem `/debug`).
+Không có trong bản này: nghe lệnh từ kênh Telegram (`m #coin size tp sl`, `/start`, `/stop`, `/channel`, `/unit`, đã bỏ theo yêu cầu), giao diện web (mọi thứ làm qua Telegram, kể cả API key).

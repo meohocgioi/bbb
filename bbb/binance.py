@@ -144,6 +144,15 @@ class Account:
     async def _f(self, method: str, path: str, **params):
         return await self.t.signed(method, self.t.futures_url, path, self._key, self._secret, **params)
 
+    def ws_params(self, params: dict, offset_ms: int = 0) -> dict:
+        """Tham số đã ký cho 1 yêu cầu qua WebSocket API của Binance (ws-fapi): thêm apiKey + timestamp, ký HMAC
+        trên mọi tham số xếp theo tên. Key / secret không bao giờ rời khỏi lớp này dưới dạng khác."""
+        p = {k: (("true" if v else "false") if isinstance(v, bool) else v) for k, v in params.items() if v is not None}
+        p.update(apiKey=self._key, timestamp=int(time.time() * 1000) + int(offset_ms or 0), recvWindow=10_000)
+        payload = "&".join(f"{k}={p[k]}" for k in sorted(p))
+        p["signature"] = sign(self._secret, payload)
+        return p
+
     async def api_restrictions(self) -> dict | None:
         """Quyền của key. Trả về None ở Demo Trading (không có endpoint này)."""
         if not self.t.sapi_url:
@@ -178,6 +187,11 @@ class Account:
     async def all_brackets(self) -> list:
         """Bậc đòn bẩy của MỌI hợp đồng trong 1 lần gọi."""
         data = await self._f("GET", "/fapi/v1/leverageBracket")
+        return [data] if isinstance(data, dict) else list(data or [])
+
+    async def symbol_config(self, symbol: str | None = None) -> list:
+        """Chế độ ký quỹ + đòn bẩy đang đặt của từng coin (1 lần gọi cho mọi coin)."""
+        data = await self._f("GET", "/fapi/v1/symbolConfig", symbol=symbol)
         return [data] if isinstance(data, dict) else list(data or [])
 
     async def set_leverage(self, symbol: str, leverage: int) -> None:

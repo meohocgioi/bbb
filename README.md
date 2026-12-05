@@ -43,6 +43,7 @@ Bản này không nghe lệnh từ kênh Telegram: mọi lệnh do chủ bot gõ
 - `bbb/app.py`: toàn bộ bot (giao diện Telegram giống BabyBB, lớp Binance, /update). Phần giao diện lấy từ `bybit_copy.py` của BabyBB 1.41.0.
 - `bbb/binance.py`: gọi REST API Binance USDⓈ-M Futures (ký HMAC). `bbb/trading.py`: chọn đòn bẩy + size, gửi lệnh không vào trùng.
 - `bbb/signals.py`: đọc lệnh `/buy`… (không đoán). `bbb/keystore.py`: kho API key mã hoá.
+- `tools/port/`: nguồn dựng `bbb/app.py` (`python tools/port/build.py <bybit_copy.py của BabyBB>`): sửa ở đây rồi dựng lại, không sửa tay `app.py`.
 - `python -m bbb --selftest`: tự kiểm tra không cần mạng (`/update` chạy bước này trên bản mới trước khi thay).
 
 ## Kiểm thử

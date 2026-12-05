@@ -73,6 +73,9 @@ class FakeBinance:
         self.calls: list[tuple[str, str, dict]] = []
         self.fail_next: list[tuple[str, str, object]] = []   # (method, path, lỗi) dùng 1 lần
         self.drop_after_order = 0     # nhận lệnh xong thì "mất mạng" n lần
+        self.unknown_after_order = 0  # nhận lệnh xong thì trả -1007 (Binance: không rõ trạng thái) n lần
+        self.thin = []                # tỉ lệ khớp của các lệnh mở tiếp theo (vd [0.5] = lệnh kế chỉ khớp 50%, phần còn lại EXPIRED)
+        self.margin = {}              # (key, symbol) -> "CROSSED" / "ISOLATED"
         self.auto_cancel = True       # sàn tự huỷ TP / SL đóng-toàn-bộ khi position đóng hết
         self._seq = 1000
         self.t0 = time.time()
@@ -176,6 +179,12 @@ class FakeBinance:
         syms = [q["symbol"]] if "symbol" in q else [r["symbol"] for r in EXCHANGE_INFO["symbols"]]
         return [{"symbol": s, "notionalCoef": 1.0, "brackets": BRACKETS} for s in syms]
 
+    def _get_fapi_v1_symbolConfig(self, acc, q):
+        key = next(k for k, a in self.accounts.items() if a is acc)
+        return [{"symbol": r["symbol"], "marginType": self.margin.get((key, r["symbol"]), "CROSSED"),
+                 "isAutoAddMargin": "false", "leverage": acc.leverage.get(r["symbol"], 20), "maxNotionalValue": "1000000"}
+                for r in EXCHANGE_INFO["symbols"]]
+
     def _post_fapi_v1_leverage(self, acc, q):
         acc.leverage[q["symbol"]] = int(q["leverage"])
         for (s, _), p in acc.positions.items():
@@ -242,14 +251,41 @@ class FakeBinance:
             return self.err(-2022, "ReduceOnly Order is rejected.")
         if not reducing and qty * px < 5:
             return self.err(-4164, "Order's notional must be no smaller than 5 (unless you choose reduce only).")
+        mx = next(f for f in next(r for r in EXCHANGE_INFO["symbols"] if r["symbol"] == sym)["filters"]
+                  if f["filterType"] == "MARKET_LOT_SIZE")["maxQty"]
+        if qty > float(mx) + 1e-12:
+            return self.err(-4005, "Quantity greater than max quantity.")
+        if not reducing:
+            total = (abs(pos["amt"]) if pos else 0) * px + qty * px
+            cap = max([b["notionalCap"] for b in BRACKETS if b["initialLeverage"] >= lev] or [0])
+            if total > cap:
+                return self.err(-2027, "Exceeded the maximum allowable position at current leverage.")
         if not reducing and qty * px / lev > acc.balance - self._margin(acc) + 1e-9:
             return self.err(-2019, "Margin is insufficient.")
         if reducing:
             qty = min(qty, abs(pos["amt"]))
-        order = self._fill(acc, sym, q["side"], qty, ps, q["newClientOrderId"], reduce_only=q.get("reduceOnly") == "true")
+        want = qty
+        if self.thin and not reducing:
+            step = float(next(f for f in next(r for r in EXCHANGE_INFO["symbols"] if r["symbol"] == sym)["filters"]
+                              if f["filterType"] == "LOT_SIZE")["stepSize"])
+            qty = round(int(qty * self.thin.pop(0) / step + 1e-9) * step, 8)
+        if qty <= 0:
+            self._seq += 1
+            order = {"orderId": self._seq, "clientOrderId": q["newClientOrderId"], "symbol": sym, "status": "EXPIRED",
+                     "type": "MARKET", "origType": "MARKET", "executedQty": "0", "origQty": q["quantity"], "avgPrice": "0",
+                     "side": q["side"], "positionSide": ps, "reduceOnly": False, "time": self.now(), "updateTime": self.now()}
+            acc.orders[q["newClientOrderId"]] = order
+        else:
+            order = self._fill(acc, sym, q["side"], qty, ps, q["newClientOrderId"], reduce_only=q.get("reduceOnly") == "true")
+            order["origQty"] = q["quantity"]
+            if qty < want - 1e-12:
+                order["status"] = "EXPIRED"
         if self.drop_after_order:
             self.drop_after_order -= 1
             raise httpx.ReadTimeout("fake: mất mạng sau khi sàn đã nhận lệnh")
+        if self.unknown_after_order:
+            self.unknown_after_order -= 1
+            return self.err(-1007, "Timeout waiting for response from backend server. Send status unknown; execution status unknown.", 408)
         return order
 
     def _get_fapi_v1_order(self, acc, q):

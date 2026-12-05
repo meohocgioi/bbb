@@ -22,6 +22,14 @@ CHANGELOG = [
         "/update: tự tải bản mới từ GitHub, chạy thử, khởi động lại và gửi change log; bản mới lỗi lúc khởi động thì tự quay về bản cũ.",
         "Bot tự báo khi position bị đóng bởi TP / SL / Trailing / thanh lý / đóng tay trên Binance, kèm phí và PnL.",
         "Lệnh size quá nhỏ: có nút Open Minimum Order. Vào lệnh xong bot gửi luôn bảng /status.",
+        "Vào lệnh chắc như BabyBB 1.39.x: Binance quá tải / quá tốc độ / lỗi 5xx → tự gửi lại; mất mạng hoặc Binance báo "
+        "\"không rõ trạng thái\" → hỏi lại theo mã lệnh trước khi làm gì tiếp (không bao giờ vào gấp đôi) và báo lại kết quả thật; "
+        "khớp thiếu → tự gửi bù tối đa 2 lần; thiếu ký quỹ → nâng đòn bẩy rồi giảm dần size (8 lượt); vượt bậc đòn bẩy → "
+        "tự hạ đòn bẩy rồi gửi lại; vượt khối lượng tối đa 1 lệnh → chia nhỏ hơn.",
+        "/lev auto: đòn bẩy đang đặt trên Binance đã đủ thì giữ nguyên, không đổi (lệnh nhanh hơn). Bot đọc chế độ ký quỹ + "
+        "đòn bẩy từng coin trên Binance 10 phút / lần; /lev max báo coin nào đang để Isolated.",
+        "/setting → ⚡ Gửi lệnh qua WebSocket (mặc định Tắt): lệnh đi trên kết nối WebSocket API của Binance luôn mở sẵn; "
+        "trục trặc thì tự đi đường thường. Bot giữ sẵn kết nối tới Binance 8 giây / lần; /debug ghi tốc độ mạng tới Binance.",
         "Bot ghi log mọi lệnh nhận được và lý do Binance từ chối (không bao giờ ghi API key).",
         "Hỗ trợ Binance Demo Trading (BINANCE_ENV=demo) để thử bằng tiền ảo.",
     ]),
@@ -45,7 +53,8 @@ from .keystore import NAME_RE, KeyStore, KeyStoreError
 from .signals import (BOT_MAX_AGE, COIN_TOK, FILL_TTL, PLAIN_NUM, coin_cands, fill_apply, fill_cancel, fill_example, fill_format,
                       fill_line, fill_names, fill_title, group_note, group_reads, near_names, order_tok, order_why,
                       parse_order, read_num)
-from .trading import ID_PREFIX, WORKING_TYPE, Unsure, explain, new_id, plan_size, send_market, tpsl_prices, wait_filled
+from .trading import (FEE_RESERVE, ID_PREFIX, RISK_ROOM, SAFETY, WORKING_TYPE, Unsure, explain, max_lev_for, new_id,
+                      plan_size, tpsl_prices, wait_filled)
 from .trading import split_qty as split_parts
 
 PKG_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -397,7 +406,8 @@ def setting_blocks(note=None, page=None):
               r_table(["Mục", "Đang chọn"],
                       [["Hiển thị /status", B(f"{dict(VIEWS)[view]}")],
                        ["Tự cập nhật 1 giờ đầu sau khi mở lệnh", B(f"{cur}s / lần")],
-                       ["Tự cập nhật sau 1 giờ", B(f"{slow_s()}s / lần")]], [None, "right"])]
+                       ["Tự cập nhật sau 1 giờ", B(f"{slow_s()}s / lần")],
+                       ["Gửi lệnh qua WebSocket", B("Bật" if ws_on() else "Tắt")]], [None, "right"])]
     if page == "view":
         blocks.append(r_par("Chọn kiểu hiển thị bảng /status:\n" +
                             "\n".join(f"• {t}: {VIEW_DESC[k]}" for k, t in VIEWS)))
@@ -411,8 +421,15 @@ def setting_blocks(note=None, page=None):
     elif page == "slow":
         blocks.append(r_par("Nhịp tự sửa /status sau 1 giờ kể từ lần mở lệnh gần nhất. Chậm hơn = ít bị Telegram khoá bot hơn khi giữ lệnh lâu."))
         rows = [[{"text": ("✅ " if slow_s() == v else "") + f"{v}s", "callback_data": f"rs:{v}"} for v in SLOW_CHOICES]]
+    elif page == "ws":
+        blocks.append(r_par("Bật: lệnh vào / đóng đi trên 1 kết nối cố định tới Binance (WebSocket), luôn mở sẵn cho từng acc — "
+                            "để tốc độ đều hơn. Kết nối trục trặc thì tool tự gửi bằng đường thường với cùng mã lệnh (không vào trùng). "
+                            "Tắt: mọi lệnh đi đường thường như trước. Demo Trading không dùng được WebSocket."))
+        rows = [[{"text": ("✅ " if ws_on() else "") + "Bật", "callback_data": "wsx:1"},
+                 {"text": ("✅ " if not ws_on() else "") + "Tắt", "callback_data": "wsx:0"}]]
     else:
-        rows = [[{"text": f"🖥 Hiển thị /status: {dict(VIEWS)[view]}", "callback_data": "st:view"}],
+        rows = [[{"text": f"⚡ Gửi lệnh qua WebSocket: {'Bật' if ws_on() else 'Tắt'}", "callback_data": "st:ws"}],
+                [{"text": f"🖥 Hiển thị /status: {dict(VIEWS)[view]}", "callback_data": "st:view"}],
                 [{"text": f"⏱ 1 giờ đầu sau khi mở lệnh: {cur}s", "callback_data": "st:rf"}],
                 [{"text": f"🐢 Sau 1 giờ: {slow_s()}s", "callback_data": "st:slow"}]]
     if page:
@@ -2281,6 +2298,15 @@ async def handle_callback(cq):
                 log(f"chart /status: {type(e).__name__}: {str(e)[:100]}")
             await edit_now()                   # doi ngay tin /status dang chay
         return
+    if data in ("wsx:1", "wsx:0"):             # /setting -> gui lenh qua WebSocket
+        cfg["ws_orders"] = data == "wsx:1"; save_cfg()
+        log(f"⚙️ Gửi lệnh qua WebSocket: {'Bật' if ws_on() else 'Tắt'} (từ Telegram)")
+        asyncio.create_task(answer("Đã lưu"))
+        chat = ((cq.get("message") or {}).get("chat") or {}).get("id") or cfg["bot_owner_id"]
+        n_ok = sum(1 for w in ws_trade.values() if w.ready())
+        note = (f"✅ Gửi lệnh qua WebSocket: Bật — {n_ok}/{len(clients)} acc đã kết nối." if ws_on()
+                else "✅ Gửi lệnh qua WebSocket: Tắt — lệnh đi đường thường.")
+        return await setting_show(chat, mid, note)
     if data.startswith("rs:"):                 # /setting -> nhip cham sau 1 gio
         try:
             v = int(data[3:])
@@ -3967,6 +3993,69 @@ async def tiers_for(c, symbol):
     return risk_tiers.get(symbol) or []
 
 
+sym_cfg = {}            # (ten acc, symbol) -> {"margin": "CROSSED" | "ISOLATED", "lev": don bay dang dat tren Binance}
+symcfg_ok = {}          # ten acc -> luc doc xong cau hinh coin gan nhat
+
+
+async def load_symcfg(c):
+    """Che do ky quy (Cross / Isolated) + don bay dang dat cua MOI coin tren 1 acc (GET /fapi/v1/symbolConfig, 1 lan goi).
+    Binance dat 2 thu nay rieng cho tung coin (Bybit dat ky quy theo ca tai khoan)."""
+    rows = await c.symbol_config()
+    changed = False
+    for it in rows or []:
+        sym = it.get("symbol")
+        if not sym:
+            continue
+        lev = int(_f(it.get("leverage"))) or None
+        sym_cfg[(c.name, sym)] = {"margin": str(it.get("marginType") or "").upper(), "lev": lev}
+        if lev and (c.name, sym) in lev_cache and lev_cache[(c.name, sym)] != float(lev):
+            lev_cache[(c.name, sym)] = float(lev)          # doi don bay tren web / app Binance -> nho theo san
+            cfg.setdefault("lev_known", {})[f"{c.name}|{sym}"] = float(lev)
+            changed = True
+        if lev and c.lev.get(sym) not in (None, lev):
+            c.lev[sym] = lev
+    symcfg_ok[c.name] = time.time()
+    if changed:
+        save_cfg()
+
+
+async def symcfg_loop():
+    """Doc lai che do ky quy + don bay cua tung coin 10 phut / lan (acc moi / loi thi thu lai sau 30 giay)."""
+    while True:
+        for c in list(clients):
+            try:
+                await load_symcfg(c)
+            except Exception as e:
+                log(f"{c.name}: chưa đọc được chế độ ký quỹ / đòn bẩy từng coin: {explain(e)[:80]}")
+        done = clients and all(c.name in symcfg_ok for c in clients)
+        await asyncio.sleep(600 if done else 30)
+
+
+async def margin_mode_note():
+    """/lev max: Cross Margin thi don bay max khong lam gia thanh ly gan hon; Isolated thi co -> canh bao.
+    Binance dat ky quy theo TUNG COIN: liet ke coin nao dang Isolated o acc nao."""
+    async def one(c):
+        try:
+            await asyncio.wait_for(load_symcfg(c), 6)
+            return True
+        except Exception:
+            return c.name in symcfg_ok
+    res = await asyncio.gather(*(one(c) for c in clients))
+    unk = [c.name for c, ok in zip(clients, res) if not ok]
+    iso = {}
+    for (n, sym), v in sym_cfg.items():
+        if n in {c.name for c in clients} and v.get("margin", "").startswith("ISO"):
+            iso.setdefault(n, []).append(coin_of(sym))
+    if iso:
+        lst = "; ".join(f"{n}: {', '.join(sorted(v)[:6])}{' …' if len(v) > 6 else ''}" for n, v in iso.items())
+        return (f"⚠️ Đang để Isolated Margin ({lst}): đòn bẩy max làm giá thanh lý GẦN hơn nhiều. "
+                "Nên chuyển các coin này sang Cross Margin trên Binance, hoặc dùng /lev auto.")
+    if unk:
+        return f"Chưa kiểm tra được chế độ ký quỹ của {', '.join(unk)} — xem trên Binance: phải là Cross Margin thì đòn bẩy max mới không làm giá thanh lý gần hơn."
+    return ("✅ Cả " + str(len(clients)) + " acc đang để Cross Margin ở mọi coin: đòn bẩy max không làm giá thanh lý gần hơn "
+            "(thanh lý tính theo size và số dư cả tài khoản), chỉ giúp lệnh đi thẳng 1 lượt, không phải đổi đòn bẩy.")
+
+
 async def risk_loop():
     """Lay san bang bac don bay cua moi coin (lam moi 6 gio / lan) de luc vao lenh tinh duoc ngay don bay + size hop le."""
     while True:
@@ -4237,9 +4326,6 @@ async def _set_tpsl_all(kind, pct, only=None):
 # ============================================================================
 # Vao lenh
 # ============================================================================
-E_MARGIN = (-2019, -2027, -2028)   # thieu ky quy / vuot gioi han o don bay hien tai
-E_POSITION_SIDE = -4061            # positionSide khong khop che do hedge / one-way
-SHRINK_TRIES = 4                   # thieu ky quy: giam size 10% moi luot, toi da 4 luot
 own_orders = set()                 # (ten acc, ma lenh) cac lenh DONG do chinh bot gui -> close watch khong bao lai
 
 
@@ -4273,12 +4359,235 @@ async def fix_tpsl(c, symbol, tp, sl, pside, side):
     fill_note(f"⚠️ {c.name}: không đặt được TP/SL cho {coin_of(symbol)} ({err[:80] or 'không thấy position'}) — KIỂM TRA TAY!")
 
 
+# ----------------------------------------------------------------------------
+# Phan loai loi Binance (giong cac ham short_margin / transient / permanent ... cua BabyBB 1.39.x)
+# r = {"retCode": 0 | ma loi Binance | NET | UNSURE | "httpNNN", "retMsg": ..., "http": ma HTTP}
+# ----------------------------------------------------------------------------
+UNSURE = "unsure"           # khong chac lenh da toi Binance hay chua -> KHONG dat lenh moi thay the
+NET = "net"                 # mat mang khi gui
+TOPUP_MAX = 2               # so lan gui bu toi da cho phan lenh khong khop
+MARGIN_CODES = (-2019, -2028)
+TRANSIENT_CODES = (-1001, -1003, -1008, -1015, -4131)
+PERMANENT_CODES = (-1002, -1022, -1121, -2014, -2015, -4087, -4088, -4105, -4140, -4141, -4400, -4401, -4411)
+
+
+def r_of(e):
+    """Loi khi goi Binance -> dict kieu BabyBB."""
+    if isinstance(e, BinanceError):
+        return {"retCode": e.code if e.code is not None else f"http{e.status}", "retMsg": str(e.msg or ""), "http": e.status}
+    if isinstance(e, Unsure):
+        return {"retCode": UNSURE, "retMsg": "KHÔNG CHẮC lệnh đã vào hay chưa (mạng tới Binance lỗi đúng lúc gửi)", "http": 0}
+    return {"retCode": NET, "retMsg": f"mạng tới Binance lỗi ({type(e).__name__})", "http": 0}
+
+
+def r_txt(r):
+    c = r.get("retCode")
+    return str(r.get("retMsg") or "") if c in (NET, UNSURE) or str(c).startswith("http") else f"{r.get('retMsg')} ({c})"
+
+
+def unsure_err(r):
+    """Binance noi 'trang thai thuc hien KHONG RO' (-1006, -1007, HTTP 408 / 503 Unknown error / 5xx khong ma) hoac mat mang:
+    lenh co the DA vao -> phai hoi lai theo ma lenh truoc khi gui lenh khac."""
+    code, m, h = r.get("retCode"), str(r.get("retMsg", "")).lower(), r.get("http") or 0
+    if code in (NET, -1006, -1007) or h == 408:
+        return True
+    if h >= 500 and code not in TRANSIENT_CODES:
+        return not (h == 503 and "service unavailable" in m)
+    return False
+
+
+def transient(r):
+    """Loi TAM THOI phia Binance (qua tai, gioi han toc do, bao ve gia): cho mot nhip roi gui lai dung lenh do."""
+    code, m, h = r.get("retCode"), str(r.get("retMsg", "")).lower(), r.get("http") or 0
+    return code in TRANSIENT_CODES or h == 429 or (h == 503 and "service unavailable" in m) or "try again" in m
+
+
+def permanent(r):
+    """Doi size / don bay / gui lai deu vo ich (API key, quyen, IP, coin dang khoa / chi cho dong): bao loi ngay."""
+    code, m, h = r.get("retCode"), str(r.get("retMsg", "")).lower(), r.get("http") or 0
+    return (code in PERMANENT_CODES or code == UNSURE or h in (401, 403, 418)
+            or any(w in m for w in ("api-key", "api key", "permission", "only reduceonly", "only reduce-only")))
+
+
+def short_margin(r):
+    m = str(r.get("retMsg", "")).lower()
+    return r.get("retCode") in MARGIN_CODES or "insufficient" in m
+
+
+def risk_reject(r):
+    """Gia tri position vuot tran cua bac don bay dang dat (-2027)."""
+    return r.get("retCode") == -2027 or "maximum allowable position" in str(r.get("retMsg", "")).lower()
+
+
+def qty_reject(r):
+    """So luong 1 lenh vuot muc toi da cua 1 lenh market (-4005)."""
+    return r.get("retCode") == -4005 or "greater than max quantity" in str(r.get("retMsg", "")).lower()
+
+
+def min_reject(r):
+    return r.get("retCode") in (-4164, -4004) or "notional must be no smaller" in str(r.get("retMsg", "")).lower()
+
+
+def limit_reject(r):
+    """Loi dang 'vuot gioi han' khac -> thu lai voi size nho hon."""
+    m = str(r.get("retMsg", "")).lower()
+    if transient(r) or permanent(r) or "price" in m:
+        return False
+    return any(w in m for w in ("limit", "exceed", "maximum", "too large"))
+
+
+FILL_FINAL = ("FILLED", "CANCELED", "EXPIRED", "REJECTED", "EXPIRED_IN_MATCH")
+
+
+async def order_state(c, symbol, cid):
+    """-> lenh (dict) neu Binance co lenh nay; False neu Binance tra loi la KHONG co; None neu khong hoi duoc."""
+    try:
+        return await asyncio.wait_for(c.query_order(symbol, cid), 4)
+    except BinanceError as e:
+        return False if e.code == -2013 else None
+    except Exception:
+        return None
+
+
+async def send_order(c, symbol, side, qty, pside, reduce=False, tag="o", stat=None):
+    """Gui 1 lenh market. -> (r, lenh | None).
+    Loi tam thoi -> gui lai. Khong ro lenh da toi Binance chua -> hoi lai theo ma lenh TRUOC khi lam gi tiep
+    (lenh cu co the da vao, dat them la vao gap doi); Binance noi chac la khong co thi moi gui lai."""
+    r, no_ws = {"retCode": NET, "retMsg": "", "http": 0}, False
+    for k in range(4):
+        cid = new_id(tag)
+        t1 = time.time()
+        o, r, maybe = (None, None, False) if no_ws else await ws_order(c, symbol, side, qty, pside, reduce, cid)
+        if o is not None:                      # di qua WebSocket
+            r = {"retCode": 0}
+            if stat is not None:
+                stat["ws"] = stat.get("ws", 0) + 1
+        elif maybe:                            # WebSocket khong thay tra loi: co the da toi san -> hoi lai ben duoi
+            r, no_ws = {"retCode": NET, "retMsg": "WebSocket không thấy trả lời", "http": 0}, True
+        elif r is None:
+            try:
+                o = await c.market_order(symbol, side, fmt(qty), pside, reduce, cid)
+                r = {"retCode": 0}
+            except Exception as e:
+                o, r = None, r_of(e)
+        if stat is not None:
+            stat.setdefault("rt", []).append((time.time() - t1) * 1000)
+        if r["retCode"] != 0 and unsure_err(r):
+            await asyncio.sleep(0.3)
+            found = await order_state(c, symbol, cid)
+            if found is False:                 # tra loi 'khong co': hoi them 1 lan cho chac (so lieu co the tre)
+                await asyncio.sleep(0.7)
+                found = await order_state(c, symbol, cid)
+            if found:
+                o, r = found, {"retCode": 0}
+            elif found is None:
+                return {"retCode": UNSURE, "http": 0, "cid": cid,
+                        "retMsg": f"KHÔNG CHẮC lệnh đã vào hay chưa — mạng tới Binance lỗi đúng lúc gửi ({str(r.get('retMsg'))[:50]}); "
+                                  "tool sẽ báo lại khi hỏi được Binance"}, None
+            elif k < 3:
+                continue                       # Binance xac nhan 2 lan la lenh chua toi -> gui lai
+        if r["retCode"] == 0:
+            if reduce:
+                own_orders.add((c.name, f"{symbol}:{o.get('orderId')}"))
+            o = await wait_filled(c, symbol, o)
+            return r, o
+        if transient(r) and k < 2:
+            if stat is not None:
+                stat["resend"] = stat.get("resend", 0) + 1
+            await asyncio.sleep(1.5 if (r.get("http") == 429 or r.get("retCode") == -1003) else 0.5)
+            continue
+        return r, None
+    return r, None
+
+
+async def late_check(c, symbol, side, cid, pside, tp, sl, price):
+    """Lenh gui dung luc mat mang, khong ro da vao chua: hoi lai dan (toi ~40 giay) roi bao ket qua that."""
+    coin = coin_of(symbol)
+    try:
+        for w in (2, 4, 8, 12, 15):
+            await asyncio.sleep(w)
+            o = await order_state(c, symbol, cid)
+            if o:
+                done = _f(o.get("executedQty"))
+                if done > 0:
+                    px = _f(o.get("avgPrice")) or float(prices["map"].get(symbol) or price)
+                    fill_note(f"ℹ️ {c.name}: lệnh {side_vn(side)} {coin} gửi lúc mạng lỗi thực ra ĐÃ vào (~{done * px:.0f} USDT) "
+                              f"— tool đang đặt lại TP/SL theo entry.")
+                    spawn(fix_tpsl(c, symbol, tp, sl, pside, side))
+                else:
+                    fill_note(f"ℹ️ {c.name}: lệnh {side_vn(side)} {coin} gửi lúc mạng lỗi đã tới Binance nhưng KHÔNG khớp — có thể gửi lại lệnh.")
+                return
+            if o is False:
+                fill_note(f"ℹ️ {c.name}: lệnh {side_vn(side)} {coin} gửi lúc mạng lỗi KHÔNG vào (Binance không nhận được) — có thể gửi lại lệnh.")
+                return
+        fill_note(f"⚠️ {c.name}: vẫn chưa hỏi được Binance lệnh {side_vn(side)} {coin} đã vào hay chưa — xem /status trước khi gửi lại.")
+    except Exception as e:
+        log(f"⚠️ {c.name}: kiểm tra lại lệnh {symbol}: {type(e).__name__}: {str(e)[:80]}")
+
+
+async def late_fill(c, symbol, side, cid, want, pside, tp, sl):
+    """Binance moi bao 'da nhan lenh' (NEW / dang khop): hoi lai toi khi xong roi bao neu khop thieu."""
+    coin = coin_of(symbol)
+    try:
+        for w in (1, 2, 4, 8):
+            await asyncio.sleep(w)
+            o = await order_state(c, symbol, cid)
+            if o and o.get("status") in FILL_FINAL:
+                done = D(str(o.get("executedQty") or 0))
+                if done > 0:
+                    spawn(fix_tpsl(c, symbol, tp, sl, pside, side))
+                if done < want:
+                    px = _f(o.get("avgPrice")) or float(prices["map"].get(symbol) or 0)
+                    fill_note(f"⚠️ {c.name}: lệnh {side_vn(side)} {coin} chỉ khớp ~{float(done) * px:.0f}/{float(want) * px:.0f} USDT "
+                              f"(sổ lệnh mỏng / giá chạy quá biên độ bảo vệ giá). Size thật xem ở /status.")
+                return
+        fill_note(f"⚠️ {c.name}: Binance đã nhận lệnh {side_vn(side)} {coin} nhưng chưa báo khớp xong — xem /status.")
+    except Exception as e:
+        log(f"⚠️ {c.name}: kiểm tra khớp lệnh {symbol}: {type(e).__name__}: {str(e)[:80]}")
+
+
+def lev_on_ex(c, symbol):
+    """Don bay dang dat tren Binance cho coin nay (None = chua biet)."""
+    # uu tien: muc bot vua dat -> muc Binance bao (doc lai 10 phut / lan) -> muc da nho tu lan chay truoc
+    v = c.lev.get(symbol) or (sym_cfg.get((c.name, symbol)) or {}).get("lev") or lev_cache.get((c.name, symbol))
+    return float(v) if v else None
+
+
+def risk_plan(brackets, want, avail, lev0, maxlev, ex_val=0.0, cur=None, shrink=1.0, only=None):
+    """Don bay + size kha thi NHAT khi bi bac don bay gioi han (don bay cao -> tran gia tri position thap; don bay thap
+    -> can nhieu ky quy). Thu moi muc don bay, lay muc cho size lon nhat (<= want); bang nhau thi lay muc gan lev0 nhat."""
+    total = avail + (ex_val / cur if ex_val and cur else 0.0)
+
+    def margin(L):
+        return max(0.0, (total * SAFETY - ex_val / L) / (1 / L + FEE_RESERVE))
+
+    def tier(L):
+        caps = [cap for bl, cap in brackets if bl >= L]
+        return max(0.0, max(caps) * RISK_ROOM - ex_val) if caps else 0.0
+    if only is not None:
+        cands = {float(only)}
+    else:
+        cands = {float(x) for x in range(1, int(maxlev) + 1)} | {float(lev0)} | {float(bl) for bl, _ in brackets}
+        cands = {L for L in cands if 1 <= L <= maxlev + 1e-9}
+    best = [(min(want, margin(L), tier(L)) * shrink, L) for L in sorted(cands)]
+    top = max(v for v, _ in best) if best else 0
+    if top <= 0:
+        return lev0, 0.0
+    v, L = min(((v, L) for v, L in best if v >= top - max(0.01, top * 0.001)), key=lambda x: (abs(x[1] - float(lev0)), x[1]))
+    return int(L), v
+
+
+def fits(brackets, lev, value):
+    caps = [cap for bl, cap in brackets if bl >= lev]
+    return bool(caps) and value <= max(caps) * RISK_ROOM
+
+
 async def open_one(c, symbol, notional, tp, sl, price, allin=None, side="Buy"):
     """allin = None: lenh co size (don bay theo /lev). allin = ("max",): toan bo so du o don bay max cua coin.
-    -> 1 dong ket qua (✅ / ❌) dung mau cua BabyBB."""
+    -> 1 dong ket qua (✅ / ❌) dung mau cua BabyBB. Thu tu xu ly loi giong BabyBB 1.39.9."""
     ins = instruments[symbol]
     bside = "BUY" if side == "Buy" else "SELL"
-    filled_q, filled_v = D(0), D(0)
+    filled, filled_v = [D(0)], [D(0)]           # so luong da khop + gia tri da khop
     pside = "BOTH"
     try:
         # so du + position: dung so lieu vong /status dang nho neu con moi (khong ton them 1 lan hoi Binance)
@@ -4286,36 +4595,44 @@ async def open_one(c, symbol, notional, tp, sl, price, allin=None, side="Buy"):
         plist = cached_positions(c)
         avail = st.get("balance") if plist is not None else None
         if avail is None:
-            try:
-                avail, plist = await asyncio.wait_for(c.snapshot(), 6)
-            except Exception as e:
-                return f"❌ {c.name}: không lấy được số dư từ Binance ({explain(e)[:80]})"
+            err = ""
+            for _ in range(2):                  # hoi so du loi -> hoi lai 1 lan
+                try:
+                    avail, plist = await asyncio.wait_for(c.snapshot(), 6)
+                    break
+                except Exception as e:
+                    err = explain(e)
+            if avail is None:
+                return f"❌ {c.name}: không lấy được số dư từ Binance ({err[:80]})"
         try:
             hedge, brackets = await asyncio.gather(c.hedge_mode(), tiers_for(c, symbol))
         except Exception as e:
             return f"❌ {c.name}: {explain(e)}"
         if not brackets:
             return f"❌ {c.name}: không lấy được bậc đòn bẩy của {symbol} từ Binance"
+        maxlev = int(brackets[0][0])
         pside = ("LONG" if side == "Buy" else "SHORT") if hedge else "BOTH"
         same = next((p for p in plist if p["symbol"] == symbol and p["side"] == side), None)
         opposite = None if hedge else next((p for p in plist if p["symbol"] == symbol and p["side"] != side), None)
         mu = min_usdt(symbol, price)
-        size_note, note, lev = "", "", None
+        size_note, note, lev, lev_first, fixed_lev = "", "", None, False, bool(allin_setting())
+        ex_val = float(same["size"]) * same["avg"] if same else 0.0
+        cur = (_f(same.get("lev"), 1.0) or 1.0) if same else None
+        ex_margin = ex_val / cur if same else 0.0
         if opposite is not None:               # one-way + lenh nguoc chieu = giam / dao position: giu nguyen don bay
             if allin:
                 return f"❌ {c.name}: đang có position ngược chiều {symbol} — /close #{coin_of(symbol).lower()} trước"
             real = float(notional)
-            note = " (lệnh ngược chiều: giảm / đảo position đang có)"
         else:
-            ex_val = float(same["size"]) * same["avg"] if same else 0.0
-            cur = _f(same.get("lev"), 1.0) or 1.0 if same else 1.0
-            ex_margin = ex_val / cur if same else 0.0
             if avail <= 0 and not ex_val:
                 return f"❌ {c.name}: số dư = 0"
             lev, real = plan_size(brackets, avail, None if allin else notional, None if allin else allin_setting(),
                                   ex_val, ex_margin)
             if same:                           # Binance ap don bay cho CA position: khong ha don bay cua position dang co
-                lev = max(lev, min(int(cur), brackets[0][0]))
+                lev = max(lev, min(int(cur), maxlev))
+                if lev != int(cur):
+                    note = f" | cả position x{cur:g} → x{lev}"
+                    lev_first = True           # lenh tinh theo don bay moi: phai doi TRUOC, gui truoc chac chan bi tu choi
             if lev < 1 or real <= 0:
                 return (f"❌ {c.name}: số dư không đủ để mở size tối thiểu ~{mu:g} USDT của {coin_of(symbol)} "
                         f"(khả dụng {avail:.2f} USDT)")
@@ -4323,84 +4640,275 @@ async def open_one(c, symbol, notional, tp, sl, price, allin=None, side="Buy"):
                 note = f" | toàn bộ vốn {avail:.2f} USDT"
             elif real < notional - 0.01:
                 size_note = f" (giảm size còn {real:.0f} USDT — tối đa với số dư ở x{lev})"
-        planned, order_err, flipped, n_parts, lev_err = real, None, False, 1, None
+        # Don bay: /lev auto + Cross + chua co position + don bay tren san da du -> giu nguyen (doi don bay cung luc voi lenh
+        # lam lenh cham hon). Chua biet don bay tren san -> gui lenh luon, Binance bao thieu ky quy moi doi (lazy).
+        lev_task, pre_err, lazy = None, None, False
+        known = lev_on_ex(c, symbol)
+        cross = (sym_cfg.get((c.name, symbol)) or {}).get("margin", "CROSSED") != "ISOLATED"
+        if lev is not None:
+            keep_ok = fits(brackets, known if known else maxlev, real)
+            if not allin and not fixed_lev and same is None and cross and keep_ok and (known is None or known >= lev):
+                lazy = known is None
+                if known is not None:
+                    lev = int(known)
+            elif known != float(lev):
+                if lev_first:
+                    pre_err = await set_lev(c, symbol, lev)
+                else:
+                    lev_task = asyncio.create_task(set_lev(c, symbol, lev))
+        qty = floor_step(D(str(real)) / D(str(price)), ins["step"])
+        minval = float(ins.get("minval") or 0)
+        if qty < ins["min"] or float(qty) * price < minval * 0.999:
+            if lev_task:
+                lev_task.cancel()
+            if allin or notional >= mu:        # size dat du lon nhung so du khong mo noi muc toi thieu cua san
+                return (f"❌ {c.name}: số dư không đủ để mở size tối thiểu ~{mu:g} USDT của {coin_of(symbol)} "
+                        f"(với số dư hiện tại mở được tối đa ~{max(real, 0):.2f} USDT)")
+            return f"❌ {c.name}: size quá nhỏ (min ≈ {mu:g} USDT)"
+        target = [qty]                          # TONG so luong muon vao
+        cap_q, n_parts, n_sent, topups = [ins["maxmkt"]], [0], [0], [0]
+        late = []                               # lenh Binance moi nhan, chua khop xong
+        flipped = [False]
+
+        async def place_one(q):
+            nonlocal pside
+            n_sent[0] += 1
+            r, o = await send_order(c, symbol, bside, q, pside, stat=order_stat)
+            if r["retCode"] == -4061 and not flipped[0]:
+                # che do position tren san (one-way / hedge) khac voi dieu tool dang nho -> hoi lai, gui lai
+                flipped[0] = True
+                h2 = await c.hedge_mode(refresh=True)
+                pside = ("LONG" if side == "Buy" else "SHORT") if h2 else "BOTH"
+                n_sent[0] += 1
+                r, o = await send_order(c, symbol, bside, q, pside, stat=order_stat)
+            if r["retCode"] == UNSURE:
+                spawn(late_check(c, symbol, side, r["cid"], pside, tp, sl, price))
+            return r, o, q
+
+        async def place():
+            """Gui phan CON THIEU cua target. Lon hon khoi luong toi da 1 lenh market -> chia nhieu lenh bang nhau, gui cung
+            luc (moi dot 5 lenh); Binance van bao qua lon -> chia nho hon. Khop thieu (het han vi bao ve gia / so lenh mong)
+            -> gui bu phan thieu toi da TOPUP_MAX lan."""
+            bad = None
+            for _ in range(5 + TOPUP_MAX):
+                rem = target[0] - filled[0] - sum((q for _, q in late), D(0))
+                if rem < ins["min"] or float(rem) * price < minval * 0.999:
+                    return {"retCode": 0}
+                parts, bad, short = split_parts(floor_step(rem, ins["step"]), cap_q[0], ins["step"]), None, False
+                for i in range(0, len(parts), 5):
+                    grp = parts[i:i + 5]
+                    rs = [await place_one(grp[0])] if len(grp) == 1 else await asyncio.gather(*(place_one(p) for p in grp))
+                    for r, o, q in rs:
+                        if r["retCode"] != 0:
+                            bad = bad or r
+                            continue
+                        n_parts[0] += 1
+                        got = D(str(o.get("executedQty") or 0))
+                        filled[0] += got
+                        filled_v[0] += got * D(str(o.get("avgPrice") or 0))
+                        if o.get("status") not in FILL_FINAL:
+                            late.append((o.get("clientOrderId"), q - got))
+                            spawn(late_fill(c, symbol, side, o.get("clientOrderId"), q, pside, tp, sl))
+                        elif got < q:
+                            short = True
+                    if bad:
+                        break
+                if bad is not None and qty_reject(bad):
+                    try:                        # muc toi da 1 lenh cua san vua doi? -> lay lai, roi chia nho hon
+                        await asyncio.wait_for(load_instruments(symbol), 3)
+                    except Exception:
+                        pass
+                    new_cap = floor_step(min(instruments[symbol]["maxmkt"], max(parts) / 2), ins["step"])
+                    if new_cap < ins["min"]:
+                        return bad
+                    cap_q[0] = new_cap
+                    continue
+                if bad is not None:
+                    return bad
+                if short:
+                    if topups[0] >= TOPUP_MAX:
+                        return {"retCode": "thin", "retMsg": f"còn thiếu sau {TOPUP_MAX} lần gửi bù — sổ lệnh mỏng hoặc giá chạy "
+                                                            "quá biên độ bảo vệ giá của Binance"}
+                    topups[0] += 1
+                    log(f"{c.name}: lệnh {coin_of(symbol)} khớp thiếu → gửi bù lần {topups[0]}")
+                    continue
+                return {"retCode": 0}
+            return bad or {"retCode": 0}
+
         pos_dirty[c.name] = time.time()
-        for shrink in range(SHRINK_TRIES + 1):
-            qty = floor_step(D(str(real)) / D(str(price)), ins["step"])
-            if qty < ins["min"] or float(qty) * price < float(ins.get("minval") or 0) * 0.999:
-                if order_err is not None:
+        r = await place()
+        t_ack = time.time()
+        lev_err = pre_err
+        if lev_task:
+            lev_err = await lev_task
+            lev_task = None
+            if r["retCode"] != 0 and not permanent(r) and (not lev_err or not (short_margin(r) or risk_reject(r))):
+                r = await place()               # lenh den truoc khi don bay kip doi -> gui lai
+        # Binance tu choi -> tuy loai loi ma doi don bay / giam size / chia lenh / gui lai, cho toi khi vao duoc:
+        #   thieu ky quy        : dat dung don bay -> nang don bay (khong vuot bac) -> giam dan size (toi da 8 luot)
+        #   vuot bac don bay    : ha don bay theo bang bac, khong du so du thi lay size lon nhat (3 luot)
+        #   sat muc toi thieu   : nang len dung muc toi thieu cua san (1 luot)
+        #   loi tam thoi keo dai: cho 0.5 giay roi gui lai dung size do
+        #   gioi han khac / loi chua ro: gui lai 1 lan, roi giam size con 70% moi luot (5 luot)
+        #   loi vinh vien (API key, quyen, coin bi khoa): dung ngay, bao loi
+        tries, want0, refreshed, rk, why, gk = 0, real, False, 0, "thiếu ký quỹ", 0
+        bumped, lev_stuck, qty0 = False, False, qty
+        while r["retCode"] not in (0, "thin") and not permanent(r):
+            if short_margin(r):
+                if tries >= 8:
                     break
-                if allin or notional >= mu:    # size dat du lon nhung so du khong mo noi muc toi thieu cua san
-                    return (f"❌ {c.name}: số dư không đủ để mở size tối thiểu ~{mu:g} USDT của {coin_of(symbol)} "
-                            f"(với số dư hiện tại mở được tối đa ~{max(real, 0):.2f} USDT)")
-                return f"❌ {c.name}: size quá nhỏ (min ≈ {mu:g} USDT)"
-            if lev is not None and c.lev.get(symbol) != lev and lev_err is None:
-                lev_err = await set_lev(c, symbol, lev)
-                if lev_err and not same:
-                    return f"❌ {c.name}: vào lệnh lỗi: không đặt được đòn bẩy x{lev} — {lev_err}"
-            order_err = None
-            parts = split_parts(qty, ins["maxmkt"], ins["step"])
-            n_parts = len(parts)
-            for part in parts:
-                t1 = time.time()
+                tries += 1
+                mx = max(1, min(maxlev, max_lev_for(brackets, real + ex_val) or 1))
+                if lazy:                        # don bay dang dat tren san thap hon muc can -> dat dung muc can, gui lai
+                    lazy = False
+                    lev_err = await set_lev(c, symbol, lev)
+                    if not lev_err:
+                        r = await place()
+                        continue
+                if not allin and lev is not None and lev < mx and not lev_err:
+                    err = await set_lev(c, symbol, mx)
+                    if not err:
+                        note += f" (thiếu ký quỹ → tự nâng đòn bẩy x{lev} → x{mx})"
+                        lev = mx
+                        r = await place()
+                        continue
+                lev_eff = float(lev or lev_on_ex(c, symbol) or 1)
+                if lev_err:                     # khong doi duoc don bay: tinh size theo don bay dang co THAT tren san
+                    lev_eff = float(lev_on_ex(c, symbol) or cur or lev or 1)
+                if not refreshed:               # hoi lai so du that, tinh size vua du o don bay hien tai
+                    refreshed = True
+                    try:
+                        fresh = (await asyncio.wait_for(c.snapshot(), 4))[0]
+                        real = min(real * 0.98, float(filled[0]) * price
+                                   + fresh * SAFETY * lev_eff / (1 + FEE_RESERVE * lev_eff))
+                    except Exception:
+                        real *= 0.9
+                else:
+                    real *= 0.85
+                q2 = floor_step(D(str(real)) / D(str(price)), ins["step"])
+                if q2 < ins["min"] or q2 - filled[0] < ins["min"]:
+                    break
+                target[0] = q2
+                r = await place()
+            elif opposite is None and risk_reject(r) and rk < 3 and not lev_stuck:
+                # Vuot tran bac don bay o don bay dang dat tren san -> doi sang don bay + size kha thi nhat, gui lai
+                rk += 1
                 try:
-                    o = await wait_filled(c, symbol, await send_market(c, symbol, bside, part, pside))
-                except BinanceError as e:
-                    order_err = e
+                    await asyncio.wait_for(load_tiers(symbol, c), 3)
+                    brackets = risk_tiers.get(symbol) or brackets
+                except Exception:
+                    pass
+                L2, S2 = risk_plan(brackets, want0, avail, lev or 1, maxlev, ex_val, cur, 0.85 ** (rk - 1))
+                on_ex = lev_on_ex(c, symbol)
+                if S2 > 0 and (on_ex is None or on_ex != float(L2)):
+                    err = await set_lev(c, symbol, L2)
+                    if err and on_ex is not None:   # khong doi duoc don bay -> giu don bay cu, chi giam size cho vua bac
+                        L2, S2 = risk_plan(brackets, want0, avail, on_ex, maxlev, ex_val, cur, 0.85 ** (rk - 1), only=on_ex)
+                    elif err:
+                        lev_err, lev_stuck = err, True
+                        continue
+                q2 = floor_step(D(str(S2)) / D(str(price)), ins["step"])
+                if S2 <= 0 or q2 < ins["min"]:
+                    lev_stuck = True
+                    continue
+                if S2 < want0 - 0.01:
+                    why = "giới hạn bậc đòn bẩy của Binance"
+                elif rk == 1 and lev is not None and L2 != lev:
+                    note += f" (Binance giới hạn size ở đòn bẩy cao → dùng x{L2})"
+                lev, real, lazy, target[0] = L2, S2, False, q2
+                r = await place()
+            elif min_reject(r):
+                # Gia tri lenh sat muc toi thieu cua san (gia nhich, lam tron) -> nang len dung muc toi thieu, gui lai 1 lan
+                need = max(D(str(minval)) * D("1.03") / D(str(price)), ins["min"])
+                q2 = (need / ins["step"]).to_integral_value(rounding="ROUND_CEILING") * ins["step"]
+                if bumped or filled[0] > 0 or q2 <= target[0] or (not allin and notional < minval * 0.95):
                     break
-                finally:
-                    order_ack["t"] = max(order_ack["t"], time.time())
-                    order_stat.setdefault("rt", []).append((time.time() - t1) * 1000)
-                q = D(str(o.get("executedQty") or 0))
-                filled_q += q
-                filled_v += q * D(str(o.get("avgPrice") or 0))
-            if order_err is None or filled_q > 0:
-                break
-            if order_err.code == E_POSITION_SIDE and not flipped:
-                flipped = True                 # acc vua doi hedge <-> one-way: hoi lai roi gui lai 1 lan
-                hedge = await c.hedge_mode(refresh=True)
-                pside = ("LONG" if side == "Buy" else "SHORT") if hedge else "BOTH"
-                continue
-            if order_err.code in E_MARGIN and shrink < SHRINK_TRIES:
-                real *= 0.9
-                order_stat["resend"] = order_stat.get("resend", 0) + 1
-                continue
-            break
-        if filled_q <= 0:
-            if order_err is not None and order_err.code == -4164:
+                bumped, target[0], real = True, q2, float(q2) * price
+                want0 = min(want0, real)
+                r = await place()
+            else:
+                if gk >= 5 or r["retCode"] == -4061:
+                    break
+                gk += 1
+                if transient(r):
+                    await asyncio.sleep(0.5)    # Binance dang ban / bao ve gia: cho them roi gui lai DUNG size do
+                elif gk == 1 and not limit_reject(r) and not risk_reject(r):
+                    # Loi chua ro: lay lai thong so hop dong (buoc so luong / muc toi thieu co the vua doi) roi gui lai 1 lan
+                    try:
+                        await asyncio.wait_for(load_instruments(), 5)
+                        ins = instruments[symbol]
+                    except Exception:
+                        await asyncio.sleep(0.25)
+                    q2 = floor_step(D(str(real)) / D(str(price)), ins["step"])
+                    if q2 >= ins["min"] and q2 - filled[0] >= ins["min"]:
+                        target[0] = q2
+                else:                           # 'vuot gioi han' / van loi: giam dan size (70% moi luot)
+                    real, why = real * 0.7, "Binance giới hạn size của lệnh này"
+                    q2 = floor_step(D(str(real)) / D(str(price)), ins["step"])
+                    if q2 < ins["min"] or q2 - filled[0] < ins["min"] or float(q2) * price < minval:
+                        break
+                    target[0] = q2
+                r = await place()
+        got_late = sum((q for _, q in late), D(0))
+        if filled[0] <= 0 and not late:
+            if r["retCode"] == UNSURE:
+                return f"❌ {c.name}: {r.get('retMsg')}. Xem /status trước khi gửi lại lệnh."
+            extra = f" | đặt đòn bẩy x{lev} lỗi: {lev_err}" if lev_err else ""
+            if min_reject(r):
                 return f"❌ {c.name}: size quá nhỏ (min ≈ {mu:g} USDT)"
-            return f"❌ {c.name}: vào lệnh lỗi: {explain(order_err) if order_err else 'lệnh không khớp'}"
-        val = float(filled_v)
-        if order_err is not None:              # vao duoc 1 phan, phan con lai Binance khong nhan nua
-            size_note = f" (giảm size còn {val:.0f} USDT — phần còn lại Binance từ chối: {explain(order_err)[:90]})"
-        elif real < planned - 0.01:
-            size_note = f" (giảm size còn {val:.0f} USDT vì thiếu ký quỹ)"
-        elif size_note:                        # da giam tu truoc khi gui: ghi con so THAT sau khi lam tron
+            return f"❌ {c.name}: vào lệnh lỗi: {explain_r(r)}{extra}"
+        val = float(filled_v[0]) + float(got_late) * price
+        if r["retCode"] not in (0, "thin"):     # vao duoc 1 phan, phan con lai Binance khong nhan nua
+            size_note = f" (giảm size còn {val:.0f} USDT — phần còn lại Binance từ chối: {explain_r(r)[:90]})"
+        elif r["retCode"] == "thin":
+            size_note = f" (chỉ khớp ~{val:.0f} USDT: {r['retMsg']})"
+        elif filled[0] + got_late < qty0 - ins["step"] / 2:
+            size_note = f" (giảm size còn {val:.0f} USDT vì {why})"
+        elif size_note:                         # da giam tu truoc khi gui: ghi con so THAT sau khi lam tron
             size_note = re.sub(r"giảm size còn [\d.,]+ USDT", f"giảm size còn {val:.0f} USDT", size_note, count=1)
-        if n_parts > 1:
-            note += f" (chia {n_parts} lệnh)"
-        lev_txt = f"x{lev}" if lev else ""
-        if lev_err:
+        if topups[0] and r["retCode"] == 0:
+            note += f" (lần đầu khớp thiếu → đã gửi bù {topups[0]} lần, đủ size)"
+        if n_parts[0] > 1 + topups[0]:
+            note += f" (chia {n_parts[0] - topups[0]} lệnh)"
+        if tries or rk or gk or bumped or n_sent[0] > n_parts[0]:
+            t_ack = time.time()
+            order_stat["resend"] = order_stat.get("resend", 0) + max(0, n_sent[0] - n_parts[0])
+        order_ack["t"] = max(order_ack["t"], t_ack)
+        lev_txt = "" if (lazy or lev is None) else f"x{lev}"
+        if lev_err:                             # lenh da vao o don bay dang co san tren Binance
+            old = lev_on_ex(c, symbol)
             log(f"{c.name}: không đổi được đòn bẩy {symbol} sang x{lev} ({lev_err}) — lệnh vào ở đòn bẩy cũ")
-            lev_txt = f"đòn bẩy cũ (không đổi được sang x{lev})"
+            lev_txt = (f"x{old:g}" if old else "đòn bẩy cũ") + f" (không đổi được sang x{lev})"
+            note = note.split(" | cả position")[0]
         c.dirty = True
         if opposite is None:
             spawn(fix_tpsl(c, symbol, tp, sl, pside, side))
         return f"✅ {c.name}: {side_vn(side)} {symbol} ~{val:.2f} USDT{', ' + lev_txt if lev_txt else ''}{size_note}{note}"
-    except Unsure:
-        if filled_q > 0:
-            spawn(fix_tpsl(c, symbol, tp, sl, pside, side))
-            return (f"✅ {c.name}: {side_vn(side)} {symbol} ~{float(filled_v):.2f} USDT "
-                    "(một phần lệnh chưa chắc đã vào vì mất mạng — xem /status)")
-        return (f"❌ {c.name}: không chắc lệnh đã vào hay chưa (mất mạng đúng lúc gửi lệnh). "
-                "Xem /status trước khi gửi lại lệnh.")
     except Exception as e:
-        if filled_q > 0:                       # da co lenh khop roi moi loi: KHONG duoc bao la chua vao
+        if filled[0] > 0:                       # da co lenh khop roi moi loi: KHONG duoc bao la chua vao
             spawn(fix_tpsl(c, symbol, tp, sl, pside, side))
             log(f"⚠️ {c.name}: lỗi sau khi đã vào lệnh {symbol}: {type(e).__name__}: {e}")
-            return (f"✅ {c.name}: {side_vn(side)} {symbol} ~{float(filled_v):.2f} USDT "
+            return (f"✅ {c.name}: {side_vn(side)} {symbol} ~{float(filled_v[0]):.2f} USDT "
                     f"(đã vào lệnh; có lỗi phụ sau đó: {type(e).__name__} — xem /status)")
         return f"❌ {c.name}: {explain(e)}"
+
+
+def r_exc(r):
+    """Loi dang dict -> exception de explain() viet ra cau tieng Viet."""
+    code = r.get("retCode")
+    if code == UNSURE:
+        return Unsure()
+    if code == NET:
+        return httpx.ConnectError(str(r.get("retMsg") or "mạng lỗi"))
+    return BinanceError(r.get("http") or 400, code if isinstance(code, int) else None, str(r.get("retMsg") or ""))
+
+
+def explain_r(r):
+    """Loi dang dict -> cau tieng Viet (dung goi y cua explain() khi co)."""
+    code = r.get("retCode")
+    if isinstance(code, int):
+        return explain(BinanceError(r.get("http") or 400, code, str(r.get("retMsg") or "")))
+    return r_txt(r)
 
 
 # ============================================================================
@@ -4458,14 +4966,12 @@ async def close_one(c, pct=100, plan=None, only=None, ack=None):
             ins = instruments.get(p["symbol"])
             total, done = D(str(qty)), []
             parts = split_parts(total, ins["maxmkt"], ins["step"]) if ins else [total]
-            try:
-                for part in parts:
-                    o = await wait_filled(c, p["symbol"], await send_market(c, p["symbol"], close_side(p), part,
-                                                                           p.get("ps", "BOTH"), reduce_only=True, tag="c"))
-                    done.append(o)
-                    own_orders.add((c.name, f"{p['symbol']}:{o.get('orderId')}"))
-            except Exception as e:
-                return done, e
+            for part in parts:
+                # loi tam thoi / mat mang: send_order tu hoi lai theo ma lenh va gui lai (khong bao gio dong trung)
+                r, o = await send_order(c, p["symbol"], close_side(p), part, p.get("ps", "BOTH"), reduce=True, tag="c")
+                if r["retCode"] != 0:
+                    return done, r_exc(r)
+                done.append(o)
             return done, None
         todo = []
         for p in list(plist):
@@ -4967,11 +5473,39 @@ def debug_text():
     w = getattr(transport, "used_weight", None)
     if w:
         L.append(f"Hạn mức gọi API Binance đã dùng trong phút này: {w} / 2400")
+    if lane_stat.get("ms"):
+        m = lane_stat["ms"]
+        host = str(lane_stat.get("host") or "").split("//")[-1]
+        L.append(f"⚡ Mạng tới Binance — {host} ({now - lane_stat['t']:.0f}s trước, {len(m)} kết nối, {lane_stat.get('cold', 0)} phải mở lại, "
+                 f"giữ kết nối {LANE_EVERY:g}s/lần): nhanh nhất {m[0]:.0f}ms · giữa {m[len(m) // 2]:.0f}ms · chậm nhất {m[-1]:.0f}ms"
+                 + (f" · {lane_stat['fail']} lần lỗi" if lane_stat.get("fail") else ""))
+        L.append("⚡ Số kết nối phải mở lại ở 10 vòng gần nhất: " + " ".join(str(x) for x in lane_stat.get("hist") or []))
+    if ws_trade:
+        allrt = sorted(x for w in ws_trade.values() for x in w.rt)
+        line = (f"⚡ WebSocket lệnh ({'BẬT' if ws_on() else 'TẮT'}): {sum(1 for w in ws_trade.values() if w.ready())}/{len(clients)} acc đã kết nối")
+        if allrt:
+            slow = sum(1 for x in allrt if x > allrt[0] * 1.5 + 15)
+            line += (f" · {len(allrt)} lần đo: nhanh nhất {allrt[0]:.0f}ms · giữa {allrt[len(allrt) // 2]:.0f}ms · "
+                     f"chậm nhất {allrt[-1]:.0f}ms · {slow} lần chậm bất thường")
+        L.append(line)
+        w0 = sorted(w.warm0 for w in ws_trade.values() if w.warm0 is not None)
+        wn = sorted(x for w in ws_trade.values() for x in w.warm)
+        if w0:
+            L.append(f"⚡ Làm nóng đường lệnh: lần đầu sau khi kết nối {w0[0]:.0f}–{w0[-1]:.0f}ms"
+                     + (f" · {len(wn)} lần sau: nhanh nhất {wn[0]:.0f}ms · giữa {wn[len(wn) // 2]:.0f}ms · chậm nhất {wn[-1]:.0f}ms" if wn else ""))
+        c0 = sorted(w.warmc0 for w in ws_trade.values() if w.warmc0 is not None)
+        cn = sorted(x for w in ws_trade.values() for x in w.warmc)
+        if c0:
+            L.append(f"⚡ Làm nóng lệnh vào (lệnh thử bị từ chối): lần đầu {c0[0]:.0f}–{c0[-1]:.0f}ms"
+                     + (f" · {len(cn)} lần sau: nhanh nhất {cn[0]:.0f}ms · giữa {cn[len(cn) // 2]:.0f}ms · chậm nhất {cn[-1]:.0f}ms" if cn else ""))
+        L.append("⚡ WebSocket phải kết nối lại từ khi chạy: " + ", ".join(f"{n} {max(0, w.reconn)}" for n, w in ws_trade.items()))
+    elif ws_on() and not ws_url():
+        L.append("⚡ WebSocket lệnh: BẬT nhưng môi trường này (Demo Trading) Binance không hỗ trợ — lệnh đi đường thường")
     if order_stat.get("rt"):
         rt = sorted(order_stat["rt"])
         L.append(f"⚡ Lệnh vào gần nhất ({coin_of(order_stat.get('sym') or '?')}, {datetime.fromtimestamp(order_stat.get('t') or now).strftime('%H:%M:%S')}): "
                  f"{len(rt)} lần gửi, Binance trả lời sau {rt[0]:.0f}–{rt[-1]:.0f}ms ({' '.join(f'{x:.0f}' for x in rt)}) · "
-                 f"phải gửi lại {order_stat.get('resend', 0)} lần")
+                 f"{order_stat.get('ws', 0)} lệnh qua WebSocket · phải gửi lại {order_stat.get('resend', 0)} lần")
     plans = cfg.get("plans") or {}
     if plans:
         L.append("Order Template / Trailing bot đang theo dõi: " + ", ".join(f"{k} ({v.get('type')})" for k, v in plans.items()))
@@ -5305,8 +5839,7 @@ async def handle_update(u):
                      "Áp dụng cho /buy, /sell (/buyall, /sellall luôn dùng max của coin). Coin nào max thấp hơn thì bot tự hạ "
                      "xuống max của coin đó; size cần đòn bẩy cao hơn thì bot tự nâng lên.")
             if arg == "max":
-                reply += ("\nLưu ý: acc để Cross Margin thì đòn bẩy max không làm giá thanh lý gần hơn (thanh lý tính theo "
-                          "size và số dư cả tài khoản); acc để Isolated Margin thì có — nên dùng Cross hoặc /lev auto.")
+                reply += "\n" + await margin_mode_note()
         else:
             reply = f"Đòn bẩy hiện tại: {lev_label()}\nDùng: /lev auto (tự chọn theo size), /lev 10 (từ 1 đến 125) hoặc /lev max"
     elif cmd in ("/buyall", "/sellall"):
@@ -5632,7 +6165,9 @@ def selftest():
         assert "Long ETH" in txt and "+148.43" in txt, txt
         txt, blocks = per_view("d", [("Acc1", rec)], "24 giờ qua")
         assert "148.43" in txt, txt
-        assert setting_blocks()[1]["inline_keyboard"] and "WebSocket" not in json.dumps(setting_blocks(page="view"), ensure_ascii=False)
+        assert setting_blocks()[1]["inline_keyboard"] and "WebSocket" in json.dumps(setting_blocks(), ensure_ascii=False)
+        p_ = Account("T", "k" * 64, "s" * 64, transport).ws_params({"symbol": "BTCUSDT", "quantity": "0.001"})
+        assert p_["apiKey"] == "k" * 64 and len(p_["signature"]) == 64 and "secret" not in json.dumps(p_)
         assert len(help_blocks()) == 2 and changelog_msg("x", changelog_since())[0]
         rows = [{"acc": "Acc1", "symbol": "ETHUSDT", "side": "Buy", "size": "0.5", "usd": 1500.0, "lev": "20", "entry": 3000.0,
                  "exit": 3300.0, "fee": 1.5, "pnl": 148.4, "pct": 9.9, "est": False, "ok": True, "err": ""}]
@@ -5695,7 +6230,7 @@ async def main():
         log(f"Tải danh sách hợp đồng lỗi: {explain(e)}")
     log(f"BBB v{VERSION} đang chạy — Binance {cfg['env']}, {len(clients)} acc")
     for loop in (status_loop, bot_loop, tg_keepalive, send_update_note, clear_pending_later, live_loop, chart_loop,
-                 close_watch_loop, plan_loop, price_loop, risk_loop, orphan_loop, set_commands):
+                 close_watch_loop, plan_loop, price_loop, risk_loop, symcfg_loop, orphan_loop, lane_loop, ws_trade_loop, set_commands):
         spawn(loop())
     if cfg["bot_owner_id"] and not cfg.get("update_note"):
         send(cfg["bot_owner_id"], f"🤖 Bot v{VERSION} đã khởi động (Binance {cfg['env']}), {len(clients)} acc. /help để xem lệnh.")
@@ -5729,3 +6264,271 @@ def run():
         if os.path.exists(PENDING):
             rollback(e)
         raise
+
+
+# ============================================================================
+# Giu san ket noi toi Binance cho lenh (giong order_lane_loop cua BabyBB 1.38.6–1.38.7):
+# goi nhe du so ket noi 8 giay / lan de luc /buy, /sell lenh + doi don bay di ngay tren ket noi co san,
+# khong phai mo ket noi moi (them 2 luot di-ve). Do luon toc do mang tu may toi Binance cho /debug.
+# ============================================================================
+LANE_EVERY = 8
+lane_stat = {}
+
+
+def _pool_size():
+    try:
+        return len(transport.http._transport._pool.connections)
+    except Exception:
+        return None
+
+
+async def lane_loop():
+    while True:
+        try:
+            if clients and transport is not None:
+                n = 2 * len(clients) + 2
+                before = _pool_size()
+
+                async def ping():
+                    t = time.time()
+                    await asyncio.wait_for(transport.public("/fapi/v1/ping"), 4)
+                    return (time.time() - t) * 1000
+                res = await asyncio.gather(*(ping() for _ in range(n)), return_exceptions=True)
+                ms = sorted(x for x in res if isinstance(x, float))
+                after = _pool_size()
+                cold = max(0, after - before) if (before is not None and after is not None) else 0
+                hist = lane_stat.setdefault("hist", [])
+                hist.append(cold)
+                del hist[:-10]
+                if ms:
+                    lane_stat.update(t=time.time(), ms=ms, cold=cold, host=transport.futures_url, fail=n - len(ms))
+        except Exception:
+            pass
+        await asyncio.sleep(LANE_EVERY)
+
+
+# ============================================================================
+# Gui lenh qua WebSocket API cua Binance (ws-fapi) — tuy chon trong /setting, mac dinh Tat (giong BabyBB 1.39.0–1.39.3).
+# 1 ket noi co dinh / acc, luon mo; moi yeu cau duoc ky HMAC rieng (apiKey + timestamp + signature).
+# Khong gui duoc / khong thay tra loi -> hoi lai theo ma lenh roi moi gui lai bang REST (khong bao gio vao trung).
+# ============================================================================
+WS_TRADE = {"https://fapi.binance.com": "wss://ws-fapi.binance.com/ws-fapi/v1",
+            "https://testnet.binancefuture.com": "wss://testnet.binancefuture.com/ws-fapi/v1"}   # Demo Trading: Binance khong ho tro
+WS_PONG_WAIT = 3
+WS_PING_EVERY = 10
+WS_ORDER_TIMEOUT = 2.5
+WS_WARM_EVERY = 45
+ws_trade = {}              # ten acc -> WsTrade
+WS_AUTH_ERR = (-1002, -1021, -1022, -2014, -2015)
+
+
+def ws_on():
+    return bool(cfg.get("ws_orders"))
+
+
+def ws_url():
+    return WS_TRADE.get(getattr(transport, "futures_url", None))
+
+
+class WsFail(Exception):
+    """Lenh khong di duoc qua WebSocket. sent = True: co the lenh DA toi Binance."""
+    def __init__(self, sent):
+        super().__init__("ws")
+        self.sent = sent
+
+
+class WsTrade:
+    def __init__(self, c):
+        self.c, self.ws, self.ok, self.pending = c, None, False, {}
+        self.rt, self.err, self.since, self.ping_t = deque(maxlen=60), "", 0.0, 0.0
+        self.warm0, self.warm = None, deque(maxlen=40)
+        self.warmc0, self.warmc = None, deque(maxlen=40)
+        self.warm_create, self.reconn = True, -1
+        self.task = asyncio.create_task(self.run())
+
+    def ready(self):
+        if self.ping_t and time.time() - self.ping_t > WS_PONG_WAIT:
+            return False                   # ping gui di qua 3 giay chua thay tra loi: ket noi co the da chet lang
+        return self.ok and self.ws is not None
+
+    async def _warm(self):
+        """Hoi trang thai 1 lenh KHONG TON TAI (Binance tra loi 'khong co lenh nay', vo hai) de duong xu ly cua ket noi nay
+        duoc mo san; lap lai 45s / lan. Xong lan dau moi cho gui lenh that qua ket noi."""
+        first = True
+        try:
+            while True:
+                t = time.time()
+                try:
+                    await self._call("order.status", {"symbol": "BTCUSDT", "origClientOrderId": "bbbwarm" + os.urandom(6).hex()}, 4)
+                    ms = (time.time() - t) * 1000
+                    if first:
+                        self.warm0 = ms
+                    else:
+                        self.warm.append(ms)
+                except WsFail:
+                    pass
+                await self._warm_create(first)
+                if first:
+                    first, self.ok, self.since = False, True, time.time()
+                await asyncio.sleep(WS_WARM_EVERY)
+        except Exception:
+            pass
+
+    async def _warm_create(self, first):
+        """Lam nong duong LENH VAO bang 1 lenh thu CHAC CHAN bi tu choi: so luong nho hon buoc cua san, chi-giam, Limit
+        post-only o gia 1 USDT -> khong the khop. Binance bat ngo nhan -> huy ngay va thoi lam nong kieu nay."""
+        if not self.warm_create:
+            return
+        cid = "bbbwarm" + os.urandom(6).hex()
+        t = time.time()
+        try:
+            r = await self._call("order.place", {"symbol": "BTCUSDT", "side": "BUY", "type": "LIMIT", "timeInForce": "GTX",
+                                                 "price": "1", "quantity": "0.0001", "reduceOnly": True,
+                                                 "newClientOrderId": cid}, 4)
+        except WsFail:
+            return
+        ms = (time.time() - t) * 1000
+        if r.get("status") == 200:
+            self.warm_create = False
+            log(f"⚠️ WebSocket {self.c.name}: Binance nhận lệnh thử làm nóng (không mong đợi) — đã huỷ lệnh thử và tắt kiểu làm nóng này")
+            try:
+                await self._call("order.cancel", {"symbol": "BTCUSDT", "origClientOrderId": cid}, 4)
+            except WsFail:
+                pass
+            return
+        if first:
+            self.warmc0 = ms
+        else:
+            self.warmc.append(ms)
+
+    async def _ping(self, ws):
+        try:
+            while True:
+                await asyncio.sleep(WS_PING_EVERY)
+                self.ping_t = time.time()
+                waiter = await ws.ping()
+                try:
+                    await asyncio.wait_for(waiter, 10)
+                except asyncio.TimeoutError:
+                    await ws.close()           # khong thay tra loi -> ket noi da chet: dong, run() se mo lai
+                    return
+                self.rt.append((time.time() - self.ping_t) * 1000)
+                self.ping_t = 0.0
+        except Exception:
+            pass
+
+    async def run(self):
+        import websockets
+        while True:
+            url = ws_url()
+            if not url:
+                await asyncio.sleep(5)
+                continue
+            ws = pinger = warmer = None
+            try:
+                ws = await asyncio.wait_for(websockets.connect(url, ping_interval=None, max_size=2 ** 22), 10)
+                self.ws, self.ping_t = ws, 0.0     # self.ok bat len sau khi lam nong xong (trong _warm)
+                self.reconn += 1
+                if self.err:
+                    log(f"WebSocket lệnh {self.c.name}: đã kết nối lại")
+                self.err = ""
+                pinger = asyncio.create_task(self._ping(ws))
+                warmer = asyncio.create_task(self._warm())
+                async for m in ws:
+                    try:
+                        j = json.loads(m)
+                    except Exception:
+                        continue
+                    fut = self.pending.pop(j.get("id"), None)
+                    if fut is not None and not fut.done():
+                        fut.set_result(j)
+                raise RuntimeError("Binance đóng kết nối")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                msg = hide_secrets(f"{type(e).__name__}: {str(e)[:80]}")
+                if msg != self.err:
+                    log(f"WebSocket lệnh {self.c.name}: {msg} — trong lúc chờ kết nối lại, lệnh đi đường thường")
+                self.err = msg
+            finally:
+                self.ok, self.ws, self.ping_t = False, None, 0.0
+                for t_ in (pinger, warmer):
+                    if t_:
+                        t_.cancel()
+                for f in self.pending.values():
+                    if not f.done():
+                        f.set_exception(WsFail(True))
+                self.pending.clear()
+                if ws is not None:
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
+            await asyncio.sleep(3)
+
+    async def order(self, params):
+        if not self.ready():
+            raise WsFail(False)
+        return await self._call("order.place", params, WS_ORDER_TIMEOUT)
+
+    async def _call(self, method, params, timeout):
+        ws = self.ws
+        if ws is None:
+            raise WsFail(False)
+        rid = os.urandom(12).hex()
+        fut = asyncio.get_running_loop().create_future()
+        self.pending[rid] = fut
+        msg = {"id": rid, "method": method, "params": self.c.ws_params(params, time_offset)}
+        try:
+            await ws.send(json.dumps(msg, separators=(",", ":")))
+        except Exception:
+            self.pending.pop(rid, None)
+            raise WsFail(True)
+        try:
+            return await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            self.pending.pop(rid, None)
+            raise WsFail(True)
+
+
+async def ws_order(c, symbol, side, qty, pside, reduce, cid):
+    """Thu gui lenh qua WebSocket. -> (lenh | None, r loi | None, co_the_da_gui).
+    (None, None, sent): phai di REST (sent = True thi phai hoi lai theo ma lenh truoc)."""
+    wt = ws_trade.get(c.name)
+    if not ws_on() or wt is None or wt.c is not c or not wt.ready():
+        return None, None, False
+    params = {"symbol": symbol, "side": side, "type": "MARKET", "quantity": fmt(qty), "positionSide": pside,
+              "reduceOnly": True if (reduce and pside == "BOTH") else None, "newClientOrderId": cid,
+              "newOrderRespType": "RESULT"}
+    try:
+        j = await wt.order(params)
+    except WsFail as e:
+        log(f"WebSocket lệnh {c.name}: không thấy trả lời — hỏi lại theo mã lệnh rồi gửi bằng đường thường (không vào trùng)")
+        return None, None, e.sent
+    if j.get("status") == 200:
+        return j.get("result") or {}, None, False
+    err = j.get("error") or {}
+    r = {"retCode": err.get("code"), "retMsg": str(err.get("msg") or ""), "http": j.get("status") or 400}
+    if r["retCode"] in WS_AUTH_ERR:
+        # bi tu choi o buoc kiem tra key / chu ky / gio (lenh CHUA chay): gui bang REST, khong de lenh hong vi WebSocket
+        if not wt.err.startswith("auth"):
+            log(f"WebSocket lệnh {c.name}: Binance từ chối xác thực ({r['retCode']}: {r['retMsg'][:60]}) — lệnh đi đường thường")
+        wt.err = f"auth {r['retCode']}"
+        return None, None, False
+    return None, r, False
+
+
+async def ws_trade_loop():
+    """Moi acc 1 ket noi WebSocket; doi danh sach acc / API key -> mo lai."""
+    while True:
+        try:
+            cur = {c.name: c for c in clients}
+            for n in [n for n, w in ws_trade.items() if cur.get(n) is not w.c]:
+                ws_trade.pop(n).task.cancel()
+            if ws_url():
+                for c in clients:
+                    if c.name not in ws_trade:
+                        ws_trade[c.name] = WsTrade(c)
+        except Exception:
+            pass
+        await asyncio.sleep(2)

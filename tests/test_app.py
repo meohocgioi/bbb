@@ -2,6 +2,7 @@
 import asyncio
 import json
 
+import httpx
 import pytest
 
 from bbb import app
@@ -145,14 +146,16 @@ async def test_buy_opens_on_every_account_with_tp_sl_and_sends_status(bot):
     await bot.say("/buy #eth 300 10 2")
     for k in (K1, K2):
         p = bot.pos(k)
-        assert p and abs(p["amt"] - 0.1) < 1e-9 and p["lev"] == 1
+        # /lev auto + Cross: đòn bẩy đang có trên sàn (mặc định x20) đã đủ mở size -> giữ nguyên, không đổi (như BabyBB 1.39.1)
+        assert p and abs(p["amt"] - 0.1) < 1e-9 and p["lev"] == 20
         tp, sl = bot.algo(k, "TAKE_PROFIT_MARKET"), bot.algo(k, "STOP_MARKET")
         assert len(tp) == 1 and len(sl) == 1 and tp[0]["closePosition"] and tp[0]["side"] == "SELL"
         assert float(tp[0]["triggerPrice"]) == 3300.0 and float(sl[0]["triggerPrice"]) == 2940.0
     texts = bot.tg.texts()
     head = next(t for t in texts if "[/buy] Long ETHUSDT" in t)
     assert "size 300 USDT" in head and "TP +10%" in head and "SL -2%" in head
-    assert "✅ Acc1: Long ETHUSDT ~300.00 USDT, x1" in head and "✅ Acc2: Long ETHUSDT" in head
+    assert "✅ Acc1: Long ETHUSDT ~300.00 USDT" in head and "✅ Acc2: Long ETHUSDT" in head
+    assert not [x for x in bot.fake.paths("POST") if x == "/fapi/v1/leverage"], "không đổi đòn bẩy khi không cần"
     assert bot.tg.sent("sendRichMessage"), "bảng /status phải được gửi ngay sau lệnh"
     assert "Long ETH" in bot.tg.last() and app.live["mid"]
     assert kb_texts(bot.tg) == ["Close Order", "Trailing Stop", "Edit TP & SL", "Order Template"]
@@ -252,6 +255,129 @@ async def test_network_drop_after_order_does_not_double_enter(bot):
     assert len(bot.fake.accounts[K1].orders) + len(bot.fake.accounts[K2].orders) == 2
 
 
+async def test_exchange_busy_errors_are_resent_without_double_entry(bot):
+    # BabyBB 1.39.9: lỗi tạm thời (quá tải, quá tốc độ, 5xx) -> tự gửi lại đúng lệnh đó
+    bot.fake.fail_next += [("POST", "/fapi/v1/order", (-1008, "Server is currently overloaded with other requests.", 503)),
+                           ("POST", "/fapi/v1/order", (-1003, "Too many requests.", 429))]
+    await bot.say("/buy #eth 300 10 2")
+    assert abs(bot.pos(K1)["amt"] - 0.1) < 1e-9 and abs(bot.pos(K2)["amt"] - 0.1) < 1e-9
+    assert "❌" not in next(t for t in bot.tg.texts() if "[/buy]" in t)
+
+
+async def test_unknown_execution_status_is_checked_before_resending(bot):
+    # -1007: Binance không rõ lệnh đã chạy chưa -> hỏi lại theo mã lệnh, thấy đã vào thì KHÔNG gửi lệnh mới
+    bot.fake.unknown_after_order = 2
+    await bot.say("/buy #eth 300 10 2")
+    assert abs(bot.pos(K1)["amt"] - 0.1) < 1e-9 and abs(bot.pos(K2)["amt"] - 0.1) < 1e-9
+    assert len(bot.fake.accounts[K1].orders) + len(bot.fake.accounts[K2].orders) == 2
+
+
+async def test_order_whose_fate_cannot_be_checked_is_reported_later(bot):
+    bot.fake.drop_after_order = 1
+    boom = httpx.ConnectError("fake: mất mạng")
+    bot.fake.fail_next += [("GET", "/fapi/v1/order", boom)] * 2
+    await bot.say("/buy #eth 300 10 2")
+    head = next(t for t in bot.tg.texts() if "[/buy]" in t)
+    assert "KHÔNG CHẮC" in head and "Xem /status trước khi gửi lại" in head
+    await bot.drain()
+    assert any("thực ra ĐÃ vào" in t for t in bot.tg.texts()), "hỏi lại được thì phải báo kết quả thật"
+    assert len(bot.fake.accounts[K1].orders) + len(bot.fake.accounts[K2].orders) == 2, "không được vào gấp đôi"
+
+
+async def test_partial_fill_is_topped_up_at_most_twice(bot):
+    # BabyBB 1.39.9: khớp thiếu (sổ lệnh mỏng / bảo vệ giá) -> tự gửi bù tối đa 2 lần, báo số thật
+    bot.fake.thin = [0.5, 1.0]
+    await bot.say("/buy #eth 300 10 2")
+    p = [bot.pos(K1), bot.pos(K2)]
+    assert sum(abs(x["amt"]) for x in p) == pytest.approx(0.2)
+    head = next(t for t in bot.tg.texts() if "[/buy]" in t)
+    assert "gửi bù 1 lần, đủ size" in head
+    await bot.say("/close")
+    bot.fake.thin = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+    await bot.say("/sell #eth 300 10 2")
+    head = next(t for t in reversed(bot.tg.texts()) if "[/sell]" in t)
+    assert "chỉ khớp" in head and "sau 2 lần gửi bù" in head
+
+
+async def test_leverage_bracket_rejection_lowers_leverage_and_resends(bot):
+    # BabyBB 1.39.7: vượt trần bậc đòn bẩy -> tự hạ đòn bẩy rồi gửi lại
+    for k in (K1, K2):
+        bot.fake.accounts[k].balance = 5000.0
+    await bot.refresh()
+    await bot.say("/lev 100")
+    app.risk_tiers["ETHUSDT"] = [(100, 5000000.0)]          # bảng bậc trong máy đã cũ: tưởng x100 mở được 60000
+    await bot.say("/buy #eth 60000 10 2")
+    p = bot.pos(K1)
+    assert p and p["lev"] == 50 and abs(p["amt"] - 20) < 1e-9
+    head = next(t for t in bot.tg.texts() if "[/buy]" in t)
+    assert "❌" not in head and "x50" in head and "giảm size" not in head
+
+
+async def test_quantity_above_exchange_max_is_split_smaller(bot):
+    await bot.say("/buy #eth 300 10 2")                       # nạp thông số coin
+    app.instruments["ETHUSDT"]["maxmkt"] = app.D("100")        # thông số trong máy cũ: tưởng 1 lệnh được 100 ETH
+    bot.tg.clear()
+    await bot.say("/buy #eth 9000 10 2")
+    assert abs(bot.pos(K1)["amt"] - 3.1) < 1e-9
+    assert "chia" in next(t for t in bot.tg.texts() if "[/buy]" in t)
+
+
+async def test_lev_max_lists_isolated_coins(bot):
+    bot.fake.margin[(K1, "ETHUSDT")] = "ISOLATED"
+    await bot.say("/lev max")
+    assert "Isolated" in bot.tg.last() and "Acc1: ETH" in bot.tg.last()
+    bot.fake.margin.clear()
+    await bot.say("/lev max")
+    assert "Cross Margin ở mọi coin" in bot.tg.last()
+
+
+async def test_close_is_resent_on_a_busy_exchange(bot):
+    await opened(bot)
+    bot.fake.fail_next.append(("POST", "/fapi/v1/order", (None, "Service Unavailable.", 503)))
+    await bot.say("/close")
+    assert bot.pos(K1) is None and bot.pos(K2) is None
+
+
+class FakeWs:
+    """Kết nối WebSocket giả: chuyển lệnh sang sàn giả như REST (cùng ký, cùng tham số)."""
+    def __init__(self, bot, c, lose=0):
+        self.bot, self.c, self.lose, self.sent = bot, c, lose, 0
+        self.rt, self.warm, self.warmc, self.warm0, self.warmc0, self.reconn = [], [], [], None, None, 0
+
+    def ready(self):
+        return True
+
+    async def order(self, params):
+        from bbb.binance import build_query, sign
+        self.sent += 1
+        params = self.c.ws_params(params, app.time_offset)       # như WsTrade._call: ký từng yêu cầu
+        acc = self.bot.fake.accounts[params["apiKey"]]
+        payload = "&".join(f"{k}={params[k]}" for k in sorted(params) if k != "signature")
+        assert sign(acc.secret, payload) == params["signature"], "chữ ký WebSocket sai"
+        raw = {k: v for k, v in params.items() if k not in ("apiKey", "timestamp", "recvWindow", "signature")}
+        url = httpx.URL("https://fapi.binance.com/fapi/v1/order").copy_with(
+            query=build_query(raw, acc.secret, params["timestamp"]).encode())
+        resp = self.bot.fake.handle(httpx.Request("POST", url, headers={"X-MBX-APIKEY": params["apiKey"]}))
+        if self.lose:
+            self.lose -= 1
+            raise app.WsFail(True)              # sàn đã nhận nhưng không thấy trả lời
+        j = json.loads(resp.content)
+        return {"status": 200, "result": j} if resp.status_code == 200 else {"status": resp.status_code, "error": j}
+
+
+async def test_orders_go_over_websocket_and_never_double_on_a_lost_reply(bot):
+    app.cfg["ws_orders"] = True
+    ws = {c.name: FakeWs(bot, c, lose=1 if c.name == "Acc1" else 0) for c in app.clients}
+    app.ws_trade.update(ws)
+    await bot.say("/buy #eth 300 10 2")
+    assert abs(bot.pos(K1)["amt"] - 0.1) < 1e-9 and abs(bot.pos(K2)["amt"] - 0.1) < 1e-9
+    assert len(bot.fake.accounts[K1].orders) == 1, "WebSocket mất trả lời: phải hỏi lại, không vào gấp đôi"
+    assert ws["Acc2"].sent == 1 and app.order_stat.get("ws", 0) >= 1
+    await bot.say("/close")
+    assert bot.pos(K1) is None and bot.pos(K2) is None and ws["Acc2"].sent == 2
+    app.ws_trade.clear()
+
+
 async def test_hedge_mode_account(bot):
     bot.fake.accounts[K1].hedge = True
     await bot.say("/buy #eth 300 10 2")
@@ -314,7 +440,7 @@ async def test_status_message_and_single_call_polling(bot):
     await opened(bot)
     await bot.say("/status")
     t = bot.tg.last()
-    assert "Long ETH" in t and "x4" in t and "Fee" in t and "ĐANG CHẠY" not in t and "TP" in t
+    assert "Long ETH" in t and "x20" in t and "Fee" in t and "ĐANG CHẠY" not in t and "TP" in t
     n = len(bot.fake.calls)
     await bot.refresh()
     assert [p for _, p, _ in bot.fake.calls[n:]] == ["/fapi/v3/account"] * 2, "mỗi vòng chỉ 1 lần gọi cho mỗi acc"
@@ -333,7 +459,7 @@ async def test_plain_text_fallback_when_rich_messages_are_unavailable(bot):
     bot.tg.rich = False
     await opened(bot)
     await bot.say("/status")
-    assert "Acc1: Long ETHUSDT x4" in bot.tg.last() and "Tổng uPnL" in bot.tg.last()
+    assert "Acc1: Long ETHUSDT x20" in bot.tg.last() and "Tổng uPnL" in bot.tg.last()
     await bot.say("/help")
     assert "📖 Các lệnh" in bot.tg.last()
 
@@ -652,8 +778,13 @@ def _walk(x):
 
 async def test_setting_and_debug(bot):
     await bot.say("/setting")
-    assert "Setting" in bot.tg.last() and "WebSocket" not in bot.tg.last()
+    assert "Setting" in bot.tg.last() and "WebSocket" in bot.tg.last()
     mid = bot.tg.mid
+    await bot.press("st:ws", mid=mid)
+    await bot.press("wsx:1", mid=mid)
+    assert app.cfg["ws_orders"] is True and "Bật" in bot.tg.last()
+    await bot.press("wsx:0", mid=mid)
+    assert app.cfg["ws_orders"] is False
     await bot.press("st:view", mid=mid)
     assert any("1m 📊" in x for x in kb_texts(bot.tg))
     await bot.press("v:c1", mid=mid)
