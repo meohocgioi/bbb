@@ -182,6 +182,11 @@ async def main():
     t = await say("/help"); check("/help", "/buy" in t and "/per" in t and "/update" in t)
     t = await say("/keys"); check("/keys", c0.name in t); show(t)
     t = await say("/checkkey"); check("/checkkey", "Số dư Futures" in t); show(t)
+    for c in app.clients:                       # như symcfg_loop lúc bot chạy: chế độ ký quỹ + đòn bẩy từng coin
+        await app.load_symcfg(c)
+    check("Đọc chế độ ký quỹ + đòn bẩy từng coin (symbolConfig)", (c0.name, SYM) in app.sym_cfg,
+          str(app.sym_cfg.get((c0.name, SYM))))
+    t = await say("/lev max"); check("/lev max (báo Cross / Isolated)", "Cross Margin" in t or "Isolated" in t); show(t, 300)
     t = await say("/lev auto"); check("/lev auto", "AUTO" in t)
     t = await say("/buy eth 100"); check("/buy thiếu TP SL → hỏi lại, không vào", app.live.get("fill") and "TP" in t); show(t, 200)
     await say("huỷ")
@@ -333,7 +338,13 @@ async def main():
     t = await press("ph", mid=tg.mid)
     check("Position History (lý do đóng)", "Position History" in t and COIN in t and ("TP" in t or "SL" in t or "Đóng tay" in t))
     show(t, 700)
-    t = await say("/setting"); check("/setting", "Setting" in t)
+    t = await say("/setting"); check("/setting", "Setting" in t and "WebSocket" in t)
+    t = await press("st:ws", mid=tg.mid); t = await press("wsx:1", mid=tg.mid)
+    check("/setting → WebSocket Bật", app.cfg.get("ws_orders") is True)
+    t = await say(f"/buy #{COIN.lower()} {SIZE:g} 10 2"); pos, _ = await exch(c0)
+    check("   Demo không có WebSocket API → lệnh vẫn vào bằng đường thường", pos and float(pos[0]["positionAmt"]) > 0)
+    await say("/close")
+    app.cfg["ws_orders"] = False; app.save_cfg()
     t = await say("/debug"); check("/debug", "Debug" in t and "demo" in t); show(t, 300)
     t = await say("/update"); check("/update (đang là bản mới nhất)", "mới nhất" in t or "Đã update" in t, t[:100])
     bad = [r for r in results if not r[1]]
