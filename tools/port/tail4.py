@@ -237,6 +237,18 @@ def selftest():
         assert "Long ETH" in txt and "+148.43" in txt, txt
         txt, blocks = per_view("d", [("Acc1", rec)], "24 giờ qua")
         assert "148.43" in txt, txt
+        t_now = time.time()                             # /resetper: chi tinh tu moc reset
+        bal_hist[:] = [(t_now - 600, 100.0), (t_now - 300, 100.2)]
+        cfg["per_from"] = t_now - 650
+        st_, ds_ = per_start("m")
+        assert st_ == int((t_now - 650) * 1000) + time_offset and "reset" in ds_ and per_start("d")[0] == st_
+        assert "+0.20" in per_reset_balance() and "từ reset" in chart_for("w")[1]
+        assert "reset /per" in history_view([("Acc1", [])])[0] and "pr:undo" not in json.dumps(per_reset_ask()[1])
+        cfg["per_resets"] = [{"from": 0, "t": t_now - 650, "backup": ""}]
+        assert "pr:undo" in json.dumps(per_reset_ask()[1])
+        cfg["per_from"], cfg["per_resets"] = 0, []
+        assert "reset" not in per_start("m")[1] and not per_reset_balance()
+        bal_hist.clear()
         assert setting_blocks()[1]["inline_keyboard"] and "WebSocket" in json.dumps(setting_blocks(), ensure_ascii=False)
         p_ = Account("T", "k" * 64, "s" * 64, transport).ws_params({"symbol": "BTCUSDT", "quantity": "0.001"})
         assert p_["apiKey"] == "k" * 64 and len(p_["signature"]) == 64 and "secret" not in json.dumps(p_)

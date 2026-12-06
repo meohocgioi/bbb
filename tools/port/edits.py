@@ -149,5 +149,34 @@ EDITS = [
         return msg
     if not symbol:
         near = near_names(cmd["coin"])'''),
+    # --- /resetper (giong BabyBB 1.44.0): moc tinh lai /per
+    ("    return int(t * 1000) + time_offset, desc\n",
+     "    if per_from() > t:                       # /resetper: chi tinh tu moc reset\n"
+     "        t, desc = per_from(), f\"từ reset {per_from_txt()}\"\n"
+     "    return int(t * 1000) + time_offset, desc\n"),
+    ("    if kind == \"h\":\n        now = int(time.time() * 1000) + time_offset\n"
+     "        data = await asyncio.gather(*(one(c, now - WEEK_MS) for c in clients))\n",
+     "    if kind == \"h\":\n        now = int(time.time() * 1000) + time_offset\n"
+     "        pf_ms = int(per_from() * 1000) + time_offset if per_from() else 0     # /resetper: bo lenh dong truoc moc\n"
+     "        data = await asyncio.gather(*(one(c, max(now - WEEK_MS, pf_ms)) for c in clients))\n"),
+    ("            data = await asyncio.gather(*(one(c, now - 30 * 86400 * 1000) for c in clients))",
+     "            data = await asyncio.gather(*(one(c, max(now - 30 * 86400 * 1000, pf_ms)) for c in clients))"),
+    ("    if R:\n        pass\n    else:\n"
+     "        T.append(\"Chưa có position nào được đóng trong 30 ngày qua.\")\n"
+     "        blocks.append(r_par(\"Chưa có position nào được đóng trong 30 ngày qua.\"))\n",
+     "    empty = (f\"Chưa có position nào được đóng từ lúc reset /per ({per_from_txt()}).\" if per_from()\n"
+     "             else \"Chưa có position nào được đóng trong 30 ngày qua.\")\n"
+     "    if not R:\n"
+     "        T.append(empty)\n"
+     "        blocks.append(r_par(empty))\n"),
+    ("    cf = float(cfg.get(\"chart_from\") or 0)             # moc tinh lai bieu do (bo du lieu truoc do)\n",
+     "    cf = max(float(cfg.get(\"chart_from\") or 0), per_from())   # moc tinh lai bieu do (bo du lieu truoc do; /resetper)\n"),
+    ("    return render_chart(pts, ticks), f\"Biểu đồ: balance TB mỗi acc, từ {since}\"\n",
+     "    rb = per_reset_balance()\n"
+     "    return render_chart(pts, ticks), f\"Biểu đồ: balance TB mỗi acc, từ {since}\" + (f\" · {rb}\" if rb else \"\")\n"),
+    ("    if data == \"noop\":\n        return await answer()\n",
+     "    if data == \"noop\":\n        return await answer()\n"
+     "    if data.startswith(\"pr:\"):                 # /resetper: xac nhan / huy / quay ve moc cu\n"
+     "        return await per_reset_cb(cq, data, answer)\n"),
     ("Bybit", "Binance", None),
 ]

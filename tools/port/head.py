@@ -7,10 +7,15 @@ không nghe lệnh từ kênh (/start, /stop).
 """
 from __future__ import annotations
 
-VERSION = "1.1.1"
+VERSION = "1.2.0"
 
 # Lich su thay doi (moi nhat o tren)
 CHANGELOG = [
+    ("1.2.0", [
+        "Lệnh mới /resetper (giống BabyBB 1.44.0): bắt đầu tính lại /per từ đầu (vd khi sang tháng mới). Sau khi reset, 1 day / This week / This Month / Position History chỉ tính các lệnh đóng sau mốc reset, và biểu đồ balance vẽ lại từ mốc đó",
+        "Bot hỏi xác nhận trước khi reset (nút hết hạn sau 10 phút). Không xoá gì: lịch sử lệnh vẫn trên Binance, balance_log.csv được sao lưu thành balance_log-ngày-giờ.csv, và /resetper → ↩️ quay về mốc cũ bất cứ lúc nào",
+        "Sau khi reset, chân bảng /per ghi thêm balance TB mỗi acc lúc reset → bây giờ (lời / lỗ tính bằng USDT và %)",
+    ]),
     ("1.1.1", [
         "Sửa lỗi: bot vừa khởi động lại (vd. sau /update) mà trong 3 phút có lệnh đóng ngoài bot, bot báo lại cả lệnh TP / SL đã báo trước lúc khởi động lại và cộng Realized 2 lần. Giờ chỉ báo lệnh đóng sau lúc bot chạy",
         "Đã thử trên Binance demo: đóng hết position bằng tay trên app Binance thì Binance tự huỷ TP / SL của bot, còn Trailing Stop thì bot tự gỡ trong vài giây; bot báo ✋ Đóng tay kèm PnL, /status hết position",
@@ -194,6 +199,7 @@ def save_cfg():
 HELP_ITEMS = [
     ("/status", "Xem position, phí và PnL từng acc — tin tự cập nhật liên tục, kèm chart nến 1m khi có position"),
     ("/per", "Performance của các acc: 1 day / This week / This Month, và Position History"),
+    ("/resetper", "Reset /per: tính lại PnL và vẽ lại biểu đồ balance từ bây giờ (vd sang tháng mới). Có hỏi xác nhận, không xoá dữ liệu cũ, quay lại được"),
     ("/buy #coin size tp sl", "Mở Long ngay trên tất cả acc. size = USDT, tp/sl = % so với entry. Vd: /buy #eth 1000 10 2. Coin tên toàn số phải có #: /buy #4 1000 10 2"),
     ("/sell #coin size tp sl", "Mở Short ngay trên tất cả acc (ngược với /buy). TP khi giá giảm tp%, SL khi giá tăng sl%. Vd: /sell #eth 1000 10 2"),
     ("/buyall #coin tp sl", "Mở Long toàn bộ vốn mỗi acc với đòn bẩy max của coin — size lớn nhất có thể. Vd: /buyall #evaa 10 2"),

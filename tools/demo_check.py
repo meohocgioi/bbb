@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import sys
 import time
 
@@ -197,6 +198,53 @@ async def manual_close_check(c0):
         orphan.cancel()
 
 
+async def per_reset_check(c0):
+    """/resetper: hỏi xác nhận → reset → /per chỉ tính lệnh đóng sau mốc → ↩️ quay về mốc cũ."""
+    def total(kind):
+        return int(re.search(r"Tổng: (\d+) lệnh", per[kind]).group(1)) if per.get(kind) else -1
+    per = {}
+
+    async def build(*kinds):
+        app._per_cache.clear()
+        for k in kinds:
+            per[k] = (await app.per_build(k))[0]
+    pf0 = app.per_from()
+    await build("m")
+    before = total("m")
+    t = await say("/resetper")
+    go = next((b["callback_data"] for b in tg.keyboard() if b["callback_data"].startswith("pr:go:")), "")
+    check("/resetper hỏi xác nhận (chưa reset)", "Reset /per" in t and go and app.per_from() == pf0); show(t, 400)
+    t = await press("pr:x", mid=tg.mid)
+    check("   ✖️ Huỷ → không đổi gì", "Đã huỷ" in t and app.per_from() == pf0)
+    await say("/resetper")
+    go = next(b["callback_data"] for b in tg.keyboard() if b["callback_data"].startswith("pr:go:"))
+    mid = tg.mid
+    t = await press(go, mid=mid); pf1 = app.per_from()
+    bk = app.cfg["per_resets"][-1].get("backup")
+    check("   ✅ Reset → mốc mới = bây giờ, balance_log được sao lưu", "Đã reset /per" in t and time.time() - pf1 < 60
+          and (not os.path.exists(app.BAL_LOG) or (bk and os.path.exists(os.path.join(app.DATA_DIR, bk)))), bk); show(t, 400)
+    await press(go, mid=mid)
+    check("   Bấm ✅ lần 2 → không reset thêm", app.per_from() == pf1)
+    await build("d", "w", "m", "h")
+    check("/per sau reset: 0 lệnh ở 1 day / week / month", total("d") == total("w") == total("m") == 0,
+          f"trước reset {before} lệnh trong tháng")
+    check("   Position History sau reset: trống", "reset /per" in per["h"]); show(per["m"], 400)
+    check("   Biểu đồ chỉ vẽ từ mốc reset", "từ reset" in per["m"] or "chưa đủ dữ liệu" in per["m"], per["m"].splitlines()[-1][:160])
+    await say(f"/buy #{COIN.lower()} {SIZE:g} 10 2")
+    await asyncio.sleep(2)
+    await say("/close")
+    await asyncio.sleep(4)
+    await build("d", "m", "h")
+    check("1 lệnh mở + đóng sau reset → /per tính đúng 1 lệnh", total("d") == total("m") == 1, f"{total('d')} / {total('m')}")
+    check("   Position History có lệnh mới", COIN in per["h"]); show(per["h"], 300)
+    await say("/resetper")
+    t = await press("pr:undo", mid=tg.mid)
+    check("↩️ Quay về mốc cũ", "Đã bỏ lần reset" in t and app.per_from() == pf0); show(t, 300)
+    await build("m")
+    check("   /per quay lại như trước (+ lệnh vừa đóng)", total("m") >= before + 1 if pf0 == 0 else total("m") >= 1,
+          f"{before} → {total('m')}")
+
+
 async def main():
     conf = load_config()
     if conf.env != "demo":
@@ -224,6 +272,11 @@ async def main():
     if any(p["symbol"] == SYM for c in app.clients for p in (app.status.get(c.name) or {}).get("positions") or []):
         await say(f"/close #{COIN.lower()}")
 
+    if os.environ.get("DEMO_ONLY") == "per":
+        await per_reset_check(c0)
+        bad = [r for r in results if not r[1]]
+        print(f"\nKẾT QUẢ: {len(results) - len(bad)}/{len(results)} bước đạt")
+        return
     if os.environ.get("DEMO_ONLY") == "manual":
         await manual_close_check(c0)
         bad = [r for r in results if not r[1]]
@@ -390,6 +443,7 @@ async def main():
     t = await press("ph", mid=tg.mid)
     check("Position History (lý do đóng)", "Position History" in t and COIN in t and ("TP" in t or "SL" in t or "Đóng tay" in t))
     show(t, 700)
+    await per_reset_check(c0)
     t = await say("/setting"); check("/setting", "Setting" in t and "WebSocket" in t)
     t = await press("st:ws", mid=tg.mid); t = await press("wsx:1", mid=tg.mid)
     check("/setting → WebSocket Bật", app.cfg.get("ws_orders") is True)
