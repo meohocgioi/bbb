@@ -152,6 +152,51 @@ def kinds(algo):
     return sorted(app.algo_kind(o) or "?" for o in algo)
 
 
+async def manual_close_check(c0):
+    # Vào lệnh bằng bot rồi đóng HẾT bằng tay trên app Binance (lệnh không mang mã bbb-):
+    # bot phải báo "Đóng tay" (không "?"), /status hết position, không còn TP / SL / Trailing của bot treo trên sàn
+    t = await say(f"/buy #{COIN.lower()} {SIZE:g} 10 2")
+    await say("/status")
+    await press("m:trail")
+    t = await press("tr:3")
+    if "Gỡ TP" in t:
+        await press("trtp:0", mid=tg.mid)          # giữ TP, thêm Trailing
+    pos, algo = await exch(c0)
+    check("Mở bằng bot + TP + SL + Trailing", pos and float(pos[0]["positionAmt"]) > 0 and kinds(algo) == ["sl", "tp", "trail"],
+          str(kinds(algo)))
+    orphan = asyncio.create_task(app.orphan_loop()); orphan._bg_loop = True
+    try:
+        for _ in range(3):                      # orphan_loop thấy position đang mở (như lúc bot chạy thật)
+            await refresh(); await asyncio.sleep(2.5)
+        n = len(tg.calls)
+        amt = float(pos[0]["positionAmt"])
+        await c0.market_order(SYM, "SELL", app.fmt(app.D(str(abs(amt)))), pos[0].get("positionSide", "BOTH"), True,
+                              f"android_{int(time.time())}")
+        await asyncio.sleep(1.5)
+        _, algo_now = await exch(c0)
+        print(f"   ↳ ngay sau khi đóng tay, Binance tự huỷ: {'tất cả' if not algo_now else 'chưa, còn ' + str(kinds(algo_now))}",
+              flush=True)
+        await refresh()
+        for e in app.close_events:
+            e["t"] -= 5
+        ok = await run_loop(app.close_watch_loop, lambda: any("đã đóng" in x for x in tg.texts(n)), 40)
+        t = "\n".join(tg.texts(n))
+        check("Đóng hết bằng tay trên app → bot báo ✋ Đóng tay", ok and "✋ Đóng tay" in t and "Chưa rõ" not in t); show(t, 400)
+        end = time.time() + 30
+        while time.time() < end:
+            await refresh(); await asyncio.sleep(2.5)
+            pos, algo = await exch(c0)
+            if not algo:
+                break
+        check("   không còn TP / SL / Trailing của bot treo trên sàn", not pos or float(pos[0]["positionAmt"]) == 0
+              and not algo, str(kinds(algo)))
+        st = [p for p in app.status[c0.name]["positions"] if p["symbol"] == SYM]
+        t = await say("/status")
+        check("   /status không còn position", not st, str(st)[:80])
+    finally:
+        orphan.cancel()
+
+
 async def main():
     conf = load_config()
     if conf.env != "demo":
@@ -179,6 +224,11 @@ async def main():
     if any(p["symbol"] == SYM for c in app.clients for p in (app.status.get(c.name) or {}).get("positions") or []):
         await say(f"/close #{COIN.lower()}")
 
+    if os.environ.get("DEMO_ONLY") == "manual":
+        await manual_close_check(c0)
+        bad = [r for r in results if not r[1]]
+        print(f"\nKẾT QUẢ: {len(results) - len(bad)}/{len(results)} bước đạt")
+        return
     t = await say("/help"); check("/help", "/buy" in t and "/per" in t and "/update" in t)
     t = await say("/keys"); check("/keys", c0.name in t); show(t)
     t = await say("/checkkey"); check("/checkkey", "Số dư Futures" in t); show(t)
@@ -330,44 +380,7 @@ async def main():
         check("/sellall (toàn bộ vốn, đòn bẩy max)", pos and float(pos[0]["positionAmt"]) < 0); show(t, 400)
         await say("/close")
 
-    # Vào lệnh bằng bot rồi đóng HẾT bằng tay trên app Binance (lệnh không mang mã bbb-):
-    # bot phải báo "Đóng tay" (không "?"), /status hết position, không còn TP / SL / Trailing của bot treo trên sàn
-    t = await say(f"/buy #{COIN.lower()} {SIZE:g} 10 2")
-    await press("m:trail"); await press("tr:3")
-    pos, algo = await exch(c0)
-    check("Mở bằng bot + TP + SL + Trailing", pos and float(pos[0]["positionAmt"]) > 0 and kinds(algo) == ["sl", "tp", "trail"],
-          str(kinds(algo)))
-    orphan = asyncio.create_task(app.orphan_loop()); orphan._bg_loop = True
-    try:
-        for _ in range(3):                      # orphan_loop thấy position đang mở (như lúc bot chạy thật)
-            await refresh(); await asyncio.sleep(2.5)
-        n = len(tg.calls)
-        amt = float(pos[0]["positionAmt"])
-        await c0.market_order(SYM, "SELL", app.fmt(app.D(str(abs(amt)))), pos[0].get("positionSide", "BOTH"), True,
-                              f"android_{int(time.time())}")
-        await asyncio.sleep(1.5)
-        _, algo_now = await exch(c0)
-        print(f"   ↳ ngay sau khi đóng tay, Binance tự huỷ: {'tất cả' if not algo_now else 'chưa, còn ' + str(kinds(algo_now))}",
-              flush=True)
-        await refresh()
-        for e in app.close_events:
-            e["t"] -= 5
-        ok = await run_loop(app.close_watch_loop, lambda: any("đã đóng" in x for x in tg.texts(n)), 40)
-        t = "\n".join(tg.texts(n))
-        check("Đóng hết bằng tay trên app → bot báo ✋ Đóng tay", ok and "✋ Đóng tay" in t and "Chưa rõ" not in t); show(t, 400)
-        end = time.time() + 30
-        while time.time() < end:
-            await refresh(); await asyncio.sleep(2.5)
-            pos, algo = await exch(c0)
-            if not algo:
-                break
-        check("   không còn TP / SL / Trailing của bot treo trên sàn", not pos or float(pos[0]["positionAmt"]) == 0
-              and not algo, str(kinds(algo)))
-        st = [p for p in app.status[c0.name]["positions"] if p["symbol"] == SYM]
-        t = await say("/status")
-        check("   /status không còn position", not st, str(st)[:80])
-    finally:
-        orphan.cancel()
+    await manual_close_check(c0)
 
     await asyncio.sleep(2)
     app._per_cache.clear()
