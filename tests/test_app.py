@@ -846,6 +846,59 @@ async def test_per_and_position_history(bot):
     assert "Entry 3000.00" in t and "Close 3300.00" in t and "ROI" in t
 
 
+async def test_resetper_counts_only_closes_after_reset_and_can_be_undone(bot):
+    import os
+    import re
+    import time
+    await opened(bot)
+    bot.fake.prices["ETHUSDT"] = 3300.0
+    bot.fake.trigger(K1, "TAKE_PROFIT_MARKET")
+    bot.fake.manual_close(K2, "ETHUSDT")
+    await bot.refresh()
+    app.close_events.clear()
+    with open(app.BAL_LOG, "w", encoding="utf-8") as f:
+        f.write(f"{time.time() - 3600:.0f},1000.0000\n")
+    app.load_balance_log()
+
+    async def total(kind="m"):
+        app._per_cache.clear()
+        return int(re.search(r"Tổng: (\d+) lệnh", (await app.per_build(kind))[0]).group(1))
+
+    def go_button():
+        kb = bot.tg.sent("sendMessage")[-1]["reply_markup"]["inline_keyboard"]
+        return next(b["callback_data"] for row in kb for b in row if b["callback_data"].startswith("pr:go:"))
+    assert await total() == 2
+    time.sleep(0.01)
+    await bot.say("/resetper")
+    assert "Reset /per" in bot.tg.last() and not app.per_from(), "chỉ hỏi, chưa reset"
+    await bot.press("pr:x", mid=bot.tg.mid)
+    assert "Đã huỷ" in bot.tg.last() and not app.per_from()
+    await bot.say("/resetper")
+    go, mid = go_button(), bot.tg.mid
+    await bot.press(go, mid=mid)
+    pf = app.per_from()
+    assert pf and "Đã reset /per" in "\n".join(bot.tg.texts())
+    bk = app.cfg["per_resets"][-1]["backup"]
+    with open(os.path.join(app.DATA_DIR, bk), encoding="utf-8") as f:
+        assert f.read().endswith(",1000.0000\n"), "lich su balance truoc reset duoc sao luu"
+    await bot.press(go, mid=mid)                     # bam lan 2: khong reset them
+    assert app.per_from() == pf and len(app.cfg["per_resets"]) == 1
+    assert [await total(k) for k in "dwm"] == [0, 0, 0]
+    assert "reset /per" in (await app.per_build("h"))[0]
+    assert "từ reset" in (await app.per_build("m"))[0]
+    time.sleep(0.01)
+    await opened(bot)                                # lenh moi sau reset duoc tinh
+    bot.fake.manual_close(K1, "ETHUSDT")
+    await bot.refresh()
+    assert await total("d") == 1 and await total("m") == 1
+    await bot.say("/resetper")
+    await bot.press("pr:undo", mid=bot.tg.mid)
+    assert "Đã bỏ lần reset" in bot.tg.last() and not app.per_from() and not app.cfg["per_resets"]
+    assert await total() == 3
+    saved = json.load(open(app.CONFIG_PATH, encoding="utf-8"))
+    assert not saved.get("per_from") and saved.get("per_resets") == []
+
+
 def _walk(x):
     if isinstance(x, dict):
         yield x

@@ -508,6 +508,9 @@ async def handle_update(u):
     elif cmd == "/per":
         asyncio.create_task(per_send(chat, "d", umid))
         return
+    elif cmd == "/resetper":
+        asyncio.create_task(per_reset_send(chat, umid))
+        return
     elif cmd == "/update":
         log("⬆️ /update (từ Telegram)")
         track_new("update", chat, umid)            # xoa tin /update cu ngay tu dau
