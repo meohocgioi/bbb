@@ -763,6 +763,32 @@ async def test_reports_trailing_stop_hit_and_ignores_bots_own_closes(bot):
     assert not await run_until(app.close_watch_loop, lambda: any("Đóng tay" in t or "Tool" in t for t in bot.tg.texts()), rounds=400)
 
 
+async def test_bots_own_close_is_not_reported_twice_when_order_history_is_late(bot):
+    # BabyBB 1.42.0: lịch sử lệnh chưa kịp có lệnh đóng của tool -> chờ (tới ~20 giây) chứ không báo trùng "?"
+    await opened(bot)
+    bot.tg.clear()
+    await bot.say("/close")
+    n = app.cfg["realized"]["n"]
+    app.own_orders.clear()                        # chỉ còn cách nhận ra qua clientOrderId bbb-... trong lịch sử lệnh
+    bot.fake.orders_lag = 8                       # ~16 giây đầu Binance chưa trả lịch sử lệnh
+    await bot.refresh()
+    assert app.close_events
+    for e in app.close_events:
+        e["t"] -= 5
+    assert not await run_until(app.close_watch_loop, lambda: any("đã đóng (" in t and "/close" not in t
+                                                                 for t in bot.tg.texts()[1:]), rounds=400)
+    assert not any("?" in t.split("\n")[0] for t in bot.tg.texts()), bot.tg.texts()
+    assert app.cfg["realized"]["n"] == n and not app.close_events
+
+
+async def test_close_reason_still_unknown_after_20s_says_so(bot):
+    await opened(bot)
+    bot.fake.manual_close(K1, "ETHUSDT")
+    bot.fake.orders_lag = 10 ** 6
+    assert await watch(bot, "❔ Chưa rõ lý do — Long ETH đã đóng (1 acc)"), bot.tg.texts()
+    assert not any(t.startswith("? ") or "\n? " in t for t in bot.tg.texts())
+
+
 # ---------------------------------------------------------------- /per, /setting, /debug
 async def test_per_and_position_history(bot):
     await opened(bot)
@@ -898,3 +924,15 @@ async def test_update_refuses_a_version_that_fails_its_self_test(bot, repos):
     await bot.say("/update")
     assert "không qua được bước tự kiểm tra" in "\n".join(bot.tg.texts())
     assert _sh(deploy, "git", "rev-parse", "HEAD") == head and not restarts
+
+
+
+async def test_update_never_goes_back_to_an_older_version(bot, repos):
+    origin, deploy, restarts = repos
+    _bump(origin, f'VERSION = "{app.VERSION}"', 'VERSION = "0.9.0"')
+    head = _sh(deploy, "git", "rev-parse", "HEAD")
+    await bot.say("/update")
+    t = "\n".join(bot.tg.texts())
+    assert "cũ hơn bản đang chạy" in t and "0.9.0" in t, t
+    assert _sh(deploy, "git", "rev-parse", "HEAD") == head and not restarts
+

@@ -74,6 +74,7 @@ class FakeBinance:
         self.fail_next: list[tuple[str, str, object]] = []   # (method, path, lỗi) dùng 1 lần
         self.drop_after_order = 0     # nhận lệnh xong thì "mất mạng" n lần
         self.unknown_after_order = 0  # nhận lệnh xong thì trả -1007 (Binance: không rõ trạng thái) n lần
+        self.orders_lag = 0           # allOrders chưa có lệnh nào trong n lần hỏi tới (Binance ghi lịch sử lệnh chậm)
         self.thin = []                # tỉ lệ khớp của các lệnh mở tiếp theo (vd [0.5] = lệnh kế chỉ khớp 50%, phần còn lại EXPIRED)
         self.margin = {}              # (key, symbol) -> "CROSSED" / "ISOLATED"
         self.auto_cancel = True       # sàn tự huỷ TP / SL đóng-toàn-bộ khi position đóng hết
@@ -306,6 +307,9 @@ class FakeBinance:
         return out if out is not None else self.err(-4165, "Invalid time interval.")
 
     def _get_fapi_v1_allOrders(self, acc, q):
+        if self.orders_lag:
+            self.orders_lag -= 1
+            return []
         out = self._window([o for o in acc.orders.values() if o["symbol"] == q["symbol"]], q)
         return out if out is not None else self.err(-4165, "Invalid time interval.")
 

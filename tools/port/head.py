@@ -7,10 +7,14 @@ không nghe lệnh từ kênh (/start, /stop).
 """
 from __future__ import annotations
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 # Lich su thay doi (moi nhat o tren)
 CHANGELOG = [
+    ("1.0.1", [
+        "Sửa lỗi (giống BabyBB 1.42.0): sau khi tool tự đóng lệnh, đôi khi bot gửi thêm 1 tin báo đóng trùng với tiêu đề chỉ có dấu ? (Binance chưa kịp ghi lịch sử lệnh). Giờ tool chờ Binance tới 20 giây để nhận ra đó là lệnh do chính tool đóng và không báo trùng, Realized không bị cộng 2 lần. Nếu hết 20 giây vẫn chưa có lý do, tiêu đề ghi rõ ❔ Chưa rõ lý do",
+        "/update không bao giờ lùi về bản cũ hơn bản đang chạy (vẫn lấy đúng nhánh đang chạy như trước)",
+    ]),
     ("1.0.0", [
         "Làm đủ như BabyBB 1.41.0, cho Binance USDⓈ-M Futures.",
         "/status: tin tự cập nhật liên tục, kèm chart nến 1m / Health Bar, gom position theo coin, bấm \"N acc\" để xem từng acc.",
