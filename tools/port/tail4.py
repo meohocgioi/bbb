@@ -302,7 +302,7 @@ async def main():
         log(f"Tải danh sách hợp đồng lỗi: {explain(e)}")
     log(f"BBB v{VERSION} đang chạy — Binance {cfg['env']}, {len(clients)} acc")
     for loop in (status_loop, bot_loop, tg_keepalive, send_update_note, clear_pending_later, live_loop, chart_loop,
-                 close_watch_loop, plan_loop, price_loop, risk_loop, symcfg_loop, orphan_loop, lane_loop, ws_trade_loop, set_commands):
+                 close_watch_loop, plan_loop, price_loop, risk_loop, symcfg_loop, orphan_loop, lane_loop, ws_trade_loop, set_commands, pair_loop):
         spawn(loop())
     if cfg["bot_owner_id"] and not cfg.get("update_note"):
         send(cfg["bot_owner_id"], f"🤖 Bot v{VERSION} đã khởi động (Binance {cfg['env']}), {len(clients)} acc. /help để xem lệnh.")
