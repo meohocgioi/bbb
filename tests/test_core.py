@@ -121,3 +121,16 @@ def test_keystore_rejects_wrong_key_and_bad_names(tmp_path):
             ks.put(bad, "k", "s")
     with pytest.raises(KeyStoreError):
         ks.get("nope")
+
+
+def test_keystore_rename_keeps_key_and_order(tmp_path):
+    path, key = tmp_path / "keys.enc", Fernet.generate_key().decode()
+    ks = KeyStore(path, key)
+    for n in ("Acc1", "Acc2", "Acc3"):
+        ks.put(n, f"key-{n}-0123456789", "s")
+    ks.rename("Acc2", "sub2")
+    again = KeyStore(path, key)
+    assert again.names() == ["Acc1", "sub2", "Acc3"] and again.get("sub2").api_key == "key-Acc2-0123456789"
+    for old, new in (("nope", "x"), ("Acc1", "Acc3"), ("Acc1", "a b")):
+        with pytest.raises(KeyStoreError):
+            again.rename(old, new)

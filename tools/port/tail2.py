@@ -1026,10 +1026,13 @@ async def close_watch_loop():
             log(f"close watch: {type(e).__name__}: {str(e)[:100]}")
 
 
+orphan_known = {}          # ten acc -> {(symbol, chieu)} cua vong truoc (orphan_loop; /rename doi ten trong nay luon)
+
+
 async def orphan_loop():
     """Position da dong het ma TP / SL / Trailing do BOT dat van con treo -> go (de khong dinh vao position mo sau nay).
     Chi go lenh mang ma cua bot (bbb-...), khong dong vao lenh ban tu dat tren Binance."""
-    known = {}                                 # ten acc -> {(symbol, chieu)} cua vong truoc
+    known = orphan_known
     first = True
     while True:
         await asyncio.sleep(5)

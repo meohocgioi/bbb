@@ -117,6 +117,17 @@ class KeyStore:
         }
         self._save()
 
+    def rename(self, old: str, new: str) -> None:
+        """Đổi tên acc, giữ nguyên key và vị trí trong danh sách."""
+        if old not in self._data["keys"]:
+            raise KeyStoreError(f"Không có acc tên '{old}'.")
+        if not NAME_RE.match(new):
+            raise KeyStoreError("Tên chỉ gồm chữ, số, '_' hoặc '-', tối đa 32 ký tự.")
+        if new != old and new in self._data["keys"]:
+            raise KeyStoreError(f"Tên '{new}' đã có acc khác dùng.")
+        self._data["keys"] = {(new if k == old else k): v for k, v in self._data["keys"].items()}
+        self._save()
+
     def delete(self, name: str) -> None:
         if name not in self._data["keys"]:
             raise KeyStoreError(f"Không có acc tên '{name}'.")
