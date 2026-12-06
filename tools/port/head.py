@@ -16,6 +16,7 @@ CHANGELOG = [
         "Mỗi bot báo kết quả trong chat của chính nó; bot nơi gõ lệnh báo thêm kết quả bên bot kia (hoặc lý do bot kia không chạy). Lệnh /buyb, /sellb thiếu hoặc sai thì không chạy ở bot nào",
         "Coin có tên khác nhau giữa 2 sàn (vd Binance 1000SHIB / Bybit SHIB1000) được tự đổi đúng tên. Bot demo chỉ nối với bot demo, bot thật chỉ nối với bot thật",
         "Chỉ bật khi 2 bot chạy trên cùng 1 server và được cài PAIR_LISTEN / PAIR_PEER / PAIR_SECRET trong .env",
+        "Sửa lỗi: trên Binance Demo, tin vào lệnh ghi size ~0.00 USDT (Binance Demo không trả giá khớp). Giờ ghi đúng size đã vào",
     ]),
     ("1.0.1", [
         "Sửa lỗi (giống BabyBB 1.42.0): sau khi tool tự đóng lệnh, đôi khi bot gửi thêm 1 tin báo đóng trùng với tiêu đề chỉ có dấu ? (Binance chưa kịp ghi lịch sử lệnh). Giờ tool chờ Binance tới 20 giây để nhận ra đó là lệnh do chính tool đóng và không báo trùng, Realized không bị cộng 2 lần. Nếu hết 20 giây vẫn chưa có lý do, tiêu đề ghi rõ ❔ Chưa rõ lý do",

@@ -52,7 +52,7 @@ async def main():
     assert app.cfg["env"] == "demo", "chỉ chạy với bản demo"
     print("ready:", app.VERSION, app.cfg["env"], app.botst.get("name"), pos())
     for t, w in [("/buyb btc 500", 3), ("/SellB #eth 300 5 2", 12), ("/buyb 1000shib 100 5 2", 12), ("/closeb eth", 12),
-                 ("/closeb", 14)]:
+                 ("/closeb #1000shib", 14)]:
         await say(t, w)
     print("\nFINAL", pos())
     os._exit(0)

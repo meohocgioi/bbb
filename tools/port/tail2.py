@@ -382,7 +382,9 @@ async def open_one(c, symbol, notional, tp, sl, price, allin=None, side="Buy"):
                         n_parts[0] += 1
                         got = D(str(o.get("executedQty") or 0))
                         filled[0] += got
-                        filled_v[0] += got * D(str(o.get("avgPrice") or 0))
+                        # Binance Demo tra avgPrice 0 du lenh da khop -> lay cumQuote, khong co thi gia luc gui lenh
+                        avg, cq = D(str(o.get("avgPrice") or 0)), D(str(o.get("cumQuote") or 0))
+                        filled_v[0] += cq if cq > 0 else got * (avg if avg > 0 else D(str(price)))
                         if o.get("status") not in FILL_FINAL:
                             late.append((o.get("clientOrderId"), q - got))
                             spawn(late_fill(c, symbol, side, o.get("clientOrderId"), q, pside, tp, sl))

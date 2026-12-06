@@ -77,6 +77,7 @@ class FakeBinance:
         self.orders_lag = 0           # allOrders chưa có lệnh nào trong n lần hỏi tới (Binance ghi lịch sử lệnh chậm)
         self.thin = []                # tỉ lệ khớp của các lệnh mở tiếp theo (vd [0.5] = lệnh kế chỉ khớp 50%, phần còn lại EXPIRED)
         self.margin = {}              # (key, symbol) -> "CROSSED" / "ISOLATED"
+        self.zero_avg = False         # như Binance Demo: lệnh đã khớp nhưng avgPrice / cumQuote = 0
         self.auto_cancel = True       # sàn tự huỷ TP / SL đóng-toàn-bộ khi position đóng hết
         self._seq = 1000
         self.t0 = time.time()
@@ -226,7 +227,8 @@ class FakeBinance:
             pos["amt"], pos["fee"] = new, pos["fee"] + fee
         acc.balance -= fee
         order = {"orderId": oid, "clientOrderId": cid, "symbol": sym, "status": "FILLED", "type": "MARKET",
-                 "origType": orig_type, "executedQty": _n(qty), "avgPrice": str(px), "side": side, "positionSide": ps,
+                 "origType": orig_type, "executedQty": _n(qty), "avgPrice": "0.00" if self.zero_avg else str(px),
+                 "cumQuote": "0" if self.zero_avg else str(qty * px), "side": side, "positionSide": ps,
                  "reduceOnly": reduce_only, "time": self.now(), "updateTime": self.now()}
         acc.orders[cid] = order
         acc.trades.append({"symbol": sym, "id": oid * 10, "orderId": oid, "side": side, "price": str(px),

@@ -184,6 +184,13 @@ async def test_buy_opens_on_every_account_with_tp_sl_and_sends_status(bot):
     assert any("🛒 /buy ETH 300 10 2" in x for x in app.logs)
 
 
+async def test_open_report_shows_size_when_exchange_returns_zero_avg_price(bot):
+    bot.fake.zero_avg = True            # Binance Demo: "✅ demo1: Long BTCUSDT ~0.00 USDT"
+    await bot.say("/buy #eth 300 10 2")
+    head = next(t for t in bot.tg.texts() if "[/buy] Long ETHUSDT" in t)
+    assert "✅ Acc1: Long ETHUSDT ~300.00 USDT" in head and "~0.00" not in head
+
+
 async def test_sell_and_leverage_modes(bot):
     await bot.say("/lev")
     assert "auto" in bot.tg.last()
