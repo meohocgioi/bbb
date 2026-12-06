@@ -10,6 +10,8 @@ import httpx
 from bbb.binance import sign
 
 EXCHANGE_INFO = {"symbols": [
+    {"symbol": "TRUTHUSDT", "status": "PENDING_TRADING", "contractType": "PERPETUAL", "quoteAsset": "USDT", "baseAsset": "TRUTH",
+     "filters": []},
     {"symbol": "ETHUSDT", "status": "TRADING", "contractType": "PERPETUAL", "quoteAsset": "USDT", "baseAsset": "ETH",
      "filters": [
          {"filterType": "PRICE_FILTER", "tickSize": "0.01", "minPrice": "1", "maxPrice": "100000"},

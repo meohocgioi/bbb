@@ -161,19 +161,31 @@ def parse_instrument(row):
         return None
 
 
+not_trading = {}       # USDT perp co tren san nhung khong cho giao dich: symbol -> status (vd PENDING_TRADING, SETTLING)
+
+
+def not_trading_of(coin):
+    """Coin go vao khop 1 hop dong dang KHONG giao dich duoc -> (symbol, status), khong thi None."""
+    return next(((s, not_trading[s]) for s in coin_cands(coin) if s in not_trading and s not in instruments), None)
+
+
 async def load_instruments(symbol=None):
     """Tai danh sach hop dong USDT perpetual (Binance tra ca danh sach trong 1 lan goi). -> so hop dong"""
     data = await transport.public("/fapi/v1/exchangeInfo")
-    found = {}
+    found, idle = {}, {}
     for row in data.get("symbols") or []:
         ins = parse_instrument(row)
         if ins:
             found[row["symbol"]] = ins
+        elif row.get("quoteAsset") == "USDT" and "PERPETUAL" in str(row.get("contractType") or ""):
+            idle[str(row.get("symbol"))] = str(row.get("status") or "?")
     if found:
         instruments.clear()
         instruments.update(found)
         signals.SYMBOLS.clear()
         signals.SYMBOLS.update(found)
+        not_trading.clear()
+        not_trading.update(idle)
         _ins["t"] = time.time()
     return len(found)
 

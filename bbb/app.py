@@ -16,6 +16,7 @@ CHANGELOG = [
         "Mỗi bot báo kết quả trong chat của chính nó; bot nơi gõ lệnh báo thêm kết quả bên bot kia (hoặc lý do bot kia không chạy). Lệnh /buyb, /sellb thiếu hoặc sai thì không chạy ở bot nào",
         "Coin có tên khác nhau giữa 2 sàn (vd Binance 1000SHIB / Bybit SHIB1000) được tự đổi đúng tên. Bot demo chỉ nối với bot demo, bot thật chỉ nối với bot thật",
         "Chỉ bật khi 2 bot chạy trên cùng 1 server và được cài PAIR_LISTEN / PAIR_PEER / PAIR_SECRET trong .env",
+        "Coin có trên Binance nhưng sàn chưa cho giao dịch (vd TRUTH trên Binance Demo đang ở trạng thái PENDING_TRADING dù mainnet đã có): bot báo rõ như vậy thay vì báo 'không tìm thấy hợp đồng'",
         "Sửa lỗi: trên Binance Demo, tin vào lệnh ghi size ~0.00 USDT (Binance Demo không trả giá khớp). Giờ ghi đúng size đã vào",
     ]),
     ("1.0.1", [
@@ -1149,6 +1150,14 @@ async def _execute_order(coin, notional, tp, sl, source, t0=None, allin=None, si
     if not symbol and resolve_err["msg"]:
         msg = (f"❌ Chưa vào được lệnh {cmd['coin']}: không hỏi được Binance về hợp đồng này ({resolve_err['msg'][:80]})\n"
                f"💡 Mạng tới Binance đang lỗi: gửi lại lệnh sau vài giây.")
+        log(msg); asyncio.create_task(notify(msg))
+        return msg
+    if not symbol and not_trading_of(cmd["coin"]):
+        nt_sym, nt_st = not_trading_of(cmd["coin"])
+        where = "Binance" + ("" if cfg.get("env") == "mainnet" else " Demo")
+        msg = (f"❌ {nt_sym} có trên {where} nhưng đang KHÔNG cho giao dịch (trạng thái {nt_st}) — chưa vào lệnh\n"
+               + ("💡 Binance Demo chưa mở giao dịch coin này dù mainnet đã có. Thử coin khác trên demo."
+                  if cfg.get("env") != "mainnet" else "💡 Coin chưa mở giao dịch hoặc đang tạm dừng / sắp huỷ niêm yết trên Binance."))
         log(msg); asyncio.create_task(notify(msg))
         return msg
     if not symbol:
@@ -3968,19 +3977,31 @@ def parse_instrument(row):
         return None
 
 
+not_trading = {}       # USDT perp co tren san nhung khong cho giao dich: symbol -> status (vd PENDING_TRADING, SETTLING)
+
+
+def not_trading_of(coin):
+    """Coin go vao khop 1 hop dong dang KHONG giao dich duoc -> (symbol, status), khong thi None."""
+    return next(((s, not_trading[s]) for s in coin_cands(coin) if s in not_trading and s not in instruments), None)
+
+
 async def load_instruments(symbol=None):
     """Tai danh sach hop dong USDT perpetual (Binance tra ca danh sach trong 1 lan goi). -> so hop dong"""
     data = await transport.public("/fapi/v1/exchangeInfo")
-    found = {}
+    found, idle = {}, {}
     for row in data.get("symbols") or []:
         ins = parse_instrument(row)
         if ins:
             found[row["symbol"]] = ins
+        elif row.get("quoteAsset") == "USDT" and "PERPETUAL" in str(row.get("contractType") or ""):
+            idle[str(row.get("symbol"))] = str(row.get("status") or "?")
     if found:
         instruments.clear()
         instruments.update(found)
         signals.SYMBOLS.clear()
         signals.SYMBOLS.update(found)
+        not_trading.clear()
+        not_trading.update(idle)
         _ins["t"] = time.time()
     return len(found)
 

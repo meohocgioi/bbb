@@ -191,6 +191,13 @@ async def test_open_report_shows_size_when_exchange_returns_zero_avg_price(bot):
     assert "✅ Acc1: Long ETHUSDT ~300.00 USDT" in head and "~0.00" not in head
 
 
+async def test_listed_but_not_trading_coin_says_so(bot):
+    await bot.say("/buy #truth 300 5 5")          # Binance Demo: TRUTHUSDT o PENDING_TRADING
+    t = bot.tg.last()
+    assert "TRUTHUSDT có trên Binance" in t and "PENDING_TRADING" in t and "Không tìm thấy" not in t
+    assert bot.pos(K1, "TRUTHUSDT") is None
+
+
 async def test_sell_and_leverage_modes(bot):
     await bot.say("/lev")
     assert "auto" in bot.tg.last()

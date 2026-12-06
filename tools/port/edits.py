@@ -137,5 +137,17 @@ EDITS = [
     ('''"allowed_updates": ["message", "channel_post", "callback_query"]''', '''"allowed_updates": ["message", "callback_query"]'''),
     ('''                        log("⚠️ Có 2 cửa sổ tool cùng chạy với 1 bot — tắt bớt 1 cửa sổ (chỉ để lại 1).")''',
      '''                        log("⚠️ Có 2 bản bot cùng chạy với 1 token Telegram — tắt bớt 1 bản (chỉ để lại 1).")'''),
+    # Hop dong co tren san nhung chua / khong cho giao dich (vd Binance Demo de TRUTHUSDT o PENDING_TRADING): noi ro, khong bao "khong tim thay"
+    ('''    if not symbol:
+        near = near_names(cmd["coin"])''', '''    if not symbol and not_trading_of(cmd["coin"]):
+        nt_sym, nt_st = not_trading_of(cmd["coin"])
+        where = "Binance" + ("" if cfg.get("env") == "mainnet" else " Demo")
+        msg = (f"❌ {nt_sym} có trên {where} nhưng đang KHÔNG cho giao dịch (trạng thái {nt_st}) — chưa vào lệnh\\n"
+               + ("💡 Binance Demo chưa mở giao dịch coin này dù mainnet đã có. Thử coin khác trên demo."
+                  if cfg.get("env") != "mainnet" else "💡 Coin chưa mở giao dịch hoặc đang tạm dừng / sắp huỷ niêm yết trên Binance."))
+        log(msg); asyncio.create_task(notify(msg))
+        return msg
+    if not symbol:
+        near = near_names(cmd["coin"])'''),
     ("Bybit", "Binance", None),
 ]

@@ -16,6 +16,7 @@ CHANGELOG = [
         "Mỗi bot báo kết quả trong chat của chính nó; bot nơi gõ lệnh báo thêm kết quả bên bot kia (hoặc lý do bot kia không chạy). Lệnh /buyb, /sellb thiếu hoặc sai thì không chạy ở bot nào",
         "Coin có tên khác nhau giữa 2 sàn (vd Binance 1000SHIB / Bybit SHIB1000) được tự đổi đúng tên. Bot demo chỉ nối với bot demo, bot thật chỉ nối với bot thật",
         "Chỉ bật khi 2 bot chạy trên cùng 1 server và được cài PAIR_LISTEN / PAIR_PEER / PAIR_SECRET trong .env",
+        "Coin có trên Binance nhưng sàn chưa cho giao dịch (vd TRUTH trên Binance Demo đang ở trạng thái PENDING_TRADING dù mainnet đã có): bot báo rõ như vậy thay vì báo 'không tìm thấy hợp đồng'",
         "Sửa lỗi: trên Binance Demo, tin vào lệnh ghi size ~0.00 USDT (Binance Demo không trả giá khớp). Giờ ghi đúng size đã vào",
     ]),
     ("1.0.1", [
