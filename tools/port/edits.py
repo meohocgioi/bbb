@@ -178,5 +178,7 @@ EDITS = [
      "    if data == \"noop\":\n        return await answer()\n"
      "    if data.startswith(\"pr:\"):                 # /resetper: xac nhan / huy / quay ve moc cu\n"
      "        return await per_reset_cb(cq, data, answer)\n"),
+    ('        days = max((end - start).days, 1)\n',
+     '        if per_from() > start.timestamp():   # /resetper: truc ngang bat dau tu ngay reset\n            start = datetime.fromtimestamp(per_from()).replace(hour=0, minute=0, second=0, microsecond=0)\n        days = max((end - start).days, 1)\n'),
     ("Bybit", "Binance", None),
 ]

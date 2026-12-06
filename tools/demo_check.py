@@ -255,6 +255,7 @@ async def main():
     app.PENDING = os.path.join(app.DATA_DIR, "update_pending")
     app.cfg.update(bot_token="0:demo-check", bot_owner_id=str(conf.owner_chat_id), env=conf.env)
     app.load_cfg()
+    app.load_balance_log()
     app.store = KeyStore(conf.keystore_path, conf.secret_key)
     app.transport = app.Transport(conf.futures_url, conf.sapi_url)
     app.tg_http = httpx.AsyncClient(transport=httpx.MockTransport(tg.handle))

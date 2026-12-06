@@ -3009,6 +3009,8 @@ def chart_for(kind):
         else:
             start = end.replace(day=1) if end.day != 1 else (end - timedelta(days=1)).replace(day=1)
             step = 5
+        if per_from() > start.timestamp():   # /resetper: truc ngang bat dau tu ngay reset
+            start = datetime.fromtimestamp(per_from()).replace(hour=0, minute=0, second=0, microsecond=0)
         days = max((end - start).days, 1)
         ts = [start + timedelta(days=i) for i in range(0, days + 1, step)]
         if ts[-1] != end:
