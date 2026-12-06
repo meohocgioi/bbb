@@ -1021,3 +1021,28 @@ async def test_update_never_goes_back_to_an_older_version(bot, repos):
     assert "cũ hơn bản đang chạy" in t and "0.9.0" in t, t
     assert _sh(deploy, "git", "rev-parse", "HEAD") == head and not restarts
 
+
+
+async def test_autodeploy_to_a_new_version_announces_the_changelog(bot, repos):
+    """Server tự cập nhật (git reset --hard như bot-autodeploy, không qua /update) -> lần khởi động sau báo change log."""
+    origin, deploy, _ = repos
+    _bump(deploy, f'VERSION = "{app.VERSION}"', 'VERSION = "1.0.0"', msg="old")      # bản cũ hơn đang chạy trước đó
+    old = _sh(deploy, "git", "rev-parse", "HEAD")
+    _sh(deploy, "git", "reset", "-q", "--hard", "HEAD~1")
+    _sh(deploy, "git", "reset", "-q", "--hard", old)
+    _sh(deploy, "git", "reset", "-q", "--hard", "HEAD~1")                             # ORIG_HEAD = bản 1.0.0
+    app.cfg.pop("ran_version", None)
+    app.note_version_change()                       # state cũ chưa có ran_version -> đọc bản trước từ ORIG_HEAD
+    assert app.cfg["update_note"].startswith(f"⬆️ Đã cập nhật 1.0.0 → {app.VERSION}") and app.cfg["ran_version"] == app.VERSION
+    await app.send_update_note()
+    t = "\n".join(bot.tg.texts())
+    assert f"Đã cập nhật v1.0.0 → v{app.VERSION}" in t and app.CHANGELOG[0][1][0][:30] in t and not app.cfg["update_note"], t
+    app.note_version_change()                       # khởi động lại cùng bản: không báo gì
+    assert not app.cfg["update_note"]
+    app.cfg["ran_version"] = "1.1.0"
+    app.note_version_change()
+    assert app.cfg["update_note"].startswith(f"⬆️ Đã cập nhật 1.1.0 → {app.VERSION}")
+    app.cfg["update_note"] = "⚠️ Bản 9.9.9 lỗi khi khởi động — đã tự quay về bản cũ"
+    app.cfg["ran_version"] = "9.9.9"
+    app.note_version_change()                       # tin quay về bản cũ được giữ nguyên
+    assert app.cfg["update_note"].startswith("⚠️ Bản 9.9.9") and app.cfg["ran_version"] == app.VERSION

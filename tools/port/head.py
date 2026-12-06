@@ -7,10 +7,13 @@ không nghe lệnh từ kênh (/start, /stop).
 """
 from __future__ import annotations
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # Lich su thay doi (moi nhat o tren)
 CHANGELOG = [
+    ("1.2.1", [
+        "Khi bot tự cập nhật từ GitHub trên server (không qua lệnh /update), bot báo \"⬆️ Đã cập nhật vX → vY\" kèm change log như sau /update, thay cho tin \"🤖 Bot đã khởi động\" (giống BabyBB 1.44.1)",
+    ]),
     ("1.2.0", [
         "Lệnh mới /resetper (giống BabyBB 1.44.0): bắt đầu tính lại /per từ đầu (vd khi sang tháng mới). Sau khi reset, 1 day / This week / This Month / Position History chỉ tính các lệnh đóng sau mốc reset, và biểu đồ balance vẽ lại từ mốc đó",
         "Bot hỏi xác nhận trước khi reset (nút hết hạn sau 10 phút). Không xoá gì: lịch sử lệnh vẫn trên Binance, balance_log.csv được sao lưu thành balance_log-ngày-giờ.csv, và /resetper → ↩️ quay về mốc cũ bất cứ lúc nào",

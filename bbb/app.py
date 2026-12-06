@@ -7,10 +7,13 @@ không nghe lệnh từ kênh (/start, /stop).
 """
 from __future__ import annotations
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # Lich su thay doi (moi nhat o tren)
 CHANGELOG = [
+    ("1.2.1", [
+        "Khi bot tự cập nhật từ GitHub trên server (không qua lệnh /update), bot báo \"⬆️ Đã cập nhật vX → vY\" kèm change log như sau /update, thay cho tin \"🤖 Bot đã khởi động\" (giống BabyBB 1.44.1)",
+    ]),
     ("1.2.0", [
         "Lệnh mới /resetper (giống BabyBB 1.44.0): bắt đầu tính lại /per từ đầu (vd khi sang tháng mới). Sau khi reset, 1 day / This week / This Month / Position History chỉ tính các lệnh đóng sau mốc reset, và biểu đồ balance vẽ lại từ mốc đó",
         "Bot hỏi xác nhận trước khi reset (nút hết hạn sau 10 phút). Không xoá gì: lịch sử lệnh vẫn trên Binance, balance_log.csv được sao lưu thành balance_log-ngày-giờ.csv, và /resetper → ↩️ quay về mốc cũ bất cứ lúc nào",
@@ -6312,6 +6315,30 @@ async def set_commands():
         await asyncio.sleep(10)
 
 
+def note_version_change():
+    """Khoi dong voi ban khac lan chay truoc (vd server tu cap nhat tu GitHub, khong qua /update)
+    -> bot gui change log nhu sau /update. Ghi lai ban dang chay vao state.json (ran_version). Giong BabyBB 1.44.1."""
+    ran = str(cfg.get("ran_version") or "")
+    if not ran and os.path.isdir(os.path.join(REPO_DIR, ".git")):   # state cu chua co ran_version: ban truoc lan git reset gan nhat
+        try:
+            code, src, _ = _git("show", "ORIG_HEAD:bbb/app.py", timeout=15)
+        except Exception:
+            code, src = 1, ""
+        m = re.search(r'^VERSION = "([^"]+)"', src, re.M) if not code else None
+        ran = m.group(1) if m else ""
+    if ran and ran != VERSION and not cfg.get("update_note"):
+        if ver_key(ran) < ver_key(VERSION):
+            cfg["update_note"] = f"⬆️ Đã cập nhật {ran} → {VERSION} (server tự cập nhật từ GitHub)"
+        else:
+            cfg["update_note"] = f"↩️ Bot đang chạy bản {VERSION} (lần trước chạy bản {ran})"
+        log(cfg["update_note"])
+    cfg["ran_version"] = VERSION
+    try:
+        save_cfg()
+    except Exception as e:
+        log(f"⚠️ Không ghi được {CONFIG_PATH}: {e}")
+
+
 async def main():
     global store, transport, tg_http, DATA_DIR, CONFIG_PATH, BAL_LOG, PENDING
     conf = load_config()
@@ -6322,6 +6349,7 @@ async def main():
     os.makedirs(DATA_DIR, exist_ok=True)
     cfg.update(bot_token=conf.telegram_token, bot_owner_id=str(conf.owner_chat_id or ""), env=conf.env, running=True)
     load_cfg()
+    note_version_change()
     transport = Transport(conf.futures_url, conf.sapi_url)
     tg_http = new_tg_http()
     if conf.owner_chat_id is None:
