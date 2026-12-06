@@ -54,6 +54,8 @@ def _update_check():
             if not m:
                 return "err", "Bản tải về không phải bot này (thiếu VERSION)"
             ver = m.group(1)
+            if ver_key(ver) < ver_key(VERSION):        # khong bao gio "cap nhat" lui ve ban cu hon
+                return "err", f"Bản trên GitHub ({ver}) cũ hơn bản đang chạy ({VERSION}) — không cập nhật"
             if _read(os.path.join(src, "requirements.txt")) != _read(os.path.join(REPO_DIR, "requirements.txt")):
                 r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "-r",
                                     os.path.join(src, "requirements.txt")], capture_output=True, text=True, timeout=600)
@@ -158,6 +160,7 @@ def selftest():
     L, S = plan_size(br, 100, None)
     assert L == 100 and 8000 < S < 9700, (L, S)
     assert plan_size(br, 0, 1000) == (0, 0.0)
+    assert ver_key("1.0.0") < ver_key("1.0.1") < ver_key("1.1.0") < ver_key("1.10.0")
     assert [fmt(x) for x in split_parts(D("5"), D("2"), D("0.001"))] == ["1.666", "1.666", "1.668"]
     assert tpsl_prices(3000, "BUY", 10, 2, D("0.01")) == (D("3300.00"), D("2940.00"))
     assert tpsl_prices(3000, "SELL", 10, 2, D("0.01")) == (D("2700.00"), D("3060.00"))

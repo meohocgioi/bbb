@@ -7,10 +7,14 @@ không nghe lệnh từ kênh (/start, /stop).
 """
 from __future__ import annotations
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 # Lich su thay doi (moi nhat o tren)
 CHANGELOG = [
+    ("1.0.1", [
+        "Sửa lỗi (giống BabyBB 1.42.0): sau khi tool tự đóng lệnh, đôi khi bot gửi thêm 1 tin báo đóng trùng với tiêu đề chỉ có dấu ? (Binance chưa kịp ghi lịch sử lệnh). Giờ tool chờ Binance tới 20 giây để nhận ra đó là lệnh do chính tool đóng và không báo trùng, Realized không bị cộng 2 lần. Nếu hết 20 giây vẫn chưa có lý do, tiêu đề ghi rõ ❔ Chưa rõ lý do",
+        "/update không bao giờ lùi về bản cũ hơn bản đang chạy (vẫn lấy đúng nhánh đang chạy như trước)",
+    ]),
     ("1.0.0", [
         "Làm đủ như BabyBB 1.41.0, cho Binance USDⓈ-M Futures.",
         "/status: tin tự cập nhật liên tục, kèm chart nến 1m / Health Bar, gom position theo coin, bấm \"N acc\" để xem từng acc.",
@@ -5312,10 +5316,13 @@ async def close_watch_loop():
                 why = await order_reasons(c, todo, start - 60000) if todo else {}
                 return c, recs, why
             got = []
-            for k in range(4):                 # Binance can 1-2 giay moi ghi nhan xong
+            for k in range(10):                # Binance can 1-2 giay (Demo co khi >10s) moi ghi nhan xong lenh + ly do
                 got = await asyncio.gather(*(one(c, syms) for c, syms in accs.values()))
-                if all(recs for _, recs, _ in got) or k == 3:
-                    break
+                have = all(recs for _, recs, _ in got)
+                known = all((c.name, x["orderId"]) in own_orders or x["orderId"] in why
+                            for c, recs, why in got for x in recs)
+                if (have and known) or (k >= 3 and known) or k == 9:
+                    break                      # cho toi 20s de nhan ra lenh do chinh tool dong -> khong bao trung
                 await asyncio.sleep(2)
             rows, reasons = [], set()
             for c, recs, why in got:
@@ -5345,6 +5352,8 @@ async def close_watch_loop():
             add_realized(rows)
             r0 = rows[0]
             why = " / ".join(sorted(reasons)) or "?"
+            if "?" in reasons or why == "?":
+                why = why.replace("?", "❔ Chưa rõ lý do")
             title = f"{why} — {side_vn(r0['side'])} {coin_of(r0['symbol'])} đã đóng ({len(rows)} acc)"
             log(f"{title}: PnL {sum(x['pnl'] for x in rows):+.2f} USDT")
             await _send_rich(cfg["bot_owner_id"], *close_report(rows, title=title))
@@ -6012,6 +6021,8 @@ def _update_check():
             if not m:
                 return "err", "Bản tải về không phải bot này (thiếu VERSION)"
             ver = m.group(1)
+            if ver_key(ver) < ver_key(VERSION):        # khong bao gio "cap nhat" lui ve ban cu hon
+                return "err", f"Bản trên GitHub ({ver}) cũ hơn bản đang chạy ({VERSION}) — không cập nhật"
             if _read(os.path.join(src, "requirements.txt")) != _read(os.path.join(REPO_DIR, "requirements.txt")):
                 r = subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--disable-pip-version-check", "-r",
                                     os.path.join(src, "requirements.txt")], capture_output=True, text=True, timeout=600)
@@ -6116,6 +6127,7 @@ def selftest():
     L, S = plan_size(br, 100, None)
     assert L == 100 and 8000 < S < 9700, (L, S)
     assert plan_size(br, 0, 1000) == (0, 0.0)
+    assert ver_key("1.0.0") < ver_key("1.0.1") < ver_key("1.1.0") < ver_key("1.10.0")
     assert [fmt(x) for x in split_parts(D("5"), D("2"), D("0.001"))] == ["1.666", "1.666", "1.668"]
     assert tpsl_prices(3000, "BUY", 10, 2, D("0.01")) == (D("3300.00"), D("2940.00"))
     assert tpsl_prices(3000, "SELL", 10, 2, D("0.01")) == (D("2700.00"), D("3060.00"))

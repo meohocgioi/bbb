@@ -978,10 +978,13 @@ async def close_watch_loop():
                 why = await order_reasons(c, todo, start - 60000) if todo else {}
                 return c, recs, why
             got = []
-            for k in range(4):                 # Binance can 1-2 giay moi ghi nhan xong
+            for k in range(10):                # Binance can 1-2 giay (Demo co khi >10s) moi ghi nhan xong lenh + ly do
                 got = await asyncio.gather(*(one(c, syms) for c, syms in accs.values()))
-                if all(recs for _, recs, _ in got) or k == 3:
-                    break
+                have = all(recs for _, recs, _ in got)
+                known = all((c.name, x["orderId"]) in own_orders or x["orderId"] in why
+                            for c, recs, why in got for x in recs)
+                if (have and known) or (k >= 3 and known) or k == 9:
+                    break                      # cho toi 20s de nhan ra lenh do chinh tool dong -> khong bao trung
                 await asyncio.sleep(2)
             rows, reasons = [], set()
             for c, recs, why in got:
@@ -1011,6 +1014,8 @@ async def close_watch_loop():
             add_realized(rows)
             r0 = rows[0]
             why = " / ".join(sorted(reasons)) or "?"
+            if "?" in reasons or why == "?":
+                why = why.replace("?", "❔ Chưa rõ lý do")
             title = f"{why} — {side_vn(r0['side'])} {coin_of(r0['symbol'])} đã đóng ({len(rows)} acc)"
             log(f"{title}: PnL {sum(x['pnl'] for x in rows):+.2f} USDT")
             await _send_rich(cfg["bot_owner_id"], *close_report(rows, title=title))
