@@ -899,6 +899,62 @@ async def test_resetper_counts_only_closes_after_reset_and_can_be_undone(bot):
     assert not saved.get("per_from") and saved.get("per_resets") == []
 
 
+async def test_rename_changes_the_name_everywhere(bot):
+    import re
+    await opened(bot)
+    await app.apply_template("p1", "ETHUSDT")              # Order Template theo ten acc
+    await bot.refresh()
+    app.tpsl_snap()
+    app.own_orders.add(("Acc1", "ETHUSDT:1")); app._watch_seen.add(("Acc1", "x"))
+    assert any(k.startswith("Acc1:") for k in app.cfg["plans"]) and any(k.startswith("Acc1:") for k in app.cfg.get("tpsl_live") or {})
+
+    def go_button():
+        kb = bot.tg.sent("sendMessage")[-1]["reply_markup"]["inline_keyboard"]
+        return next(b["callback_data"] for row in kb for b in row if b["callback_data"].startswith("rn:go:"))
+    await bot.say("/rename")
+    assert "Cách dùng" in bot.tg.last() and "Acc1, Acc2" in bot.tg.last()
+    for bad, why in (("/rename nope sub1", "Không có acc"), ("/rename Acc1 acc2", "đã có acc khác"),
+                     ("/rename Acc1 a.b", "Tên mới chỉ gồm"), ("/rename Acc1 Acc1", "đã tên là")):
+        await bot.say(bad)
+        assert why in bot.tg.last(), (bad, bot.tg.last())
+    await bot.say("/rename acc1 sub1")                     # khong phan biet hoa / thuong
+    assert "Đổi tên acc Acc1 → sub1" in bot.tg.last() and app.store.names() == ["Acc1", "Acc2"], "chỉ hỏi, chưa đổi"
+    await bot.press("rn:x", mid=bot.tg.mid)
+    assert "Đã huỷ" in bot.tg.last() and app.store.names() == ["Acc1", "Acc2"]
+    await bot.say("/rename Acc1 sub1")
+    go, mid = go_button(), bot.tg.mid
+    await bot.press(go, mid=mid)
+    assert "Đã đổi tên Acc1 → sub1" in bot.tg.last() and app.store.names() == ["sub1", "Acc2"]
+    await bot.press(go, mid=mid)                           # bam lan 2: khong doi them
+    assert app.store.names() == ["sub1", "Acc2"] and [c.name for c in app.clients] == ["sub1", "Acc2"]
+    assert app.store.get("sub1").api_key == K1, "key giữ nguyên"
+    mem = json.dumps([app.cfg, list(app.status), list(app.lev_cache), list(app.sym_cfg), list(app.symcfg_ok),
+                      list(app.pos_dirty), list(app._per_cache), list(app._reason_cache), sorted(app.own_orders),
+                      sorted(app._watch_seen), list(app.ws_trade), list(app.orphan_known)], default=str)
+    disk = open(app.CONFIG_PATH, encoding="utf-8").read()
+    for s in (mem, disk):
+        assert '"Acc1"' not in s and "Acc1:" not in s and "Acc1|" not in s, s[:2000]
+    assert app.cfg["plans"]["sub1:ETHUSDT"]["acc"] == "sub1" and "Acc2:ETHUSDT" in app.cfg["plans"]
+    assert ("sub1", "ETHUSDT:1") in app.own_orders
+    await bot.say("/keys")
+    assert "sub1" in bot.tg.last() and "Acc1" not in bot.tg.last()
+    await bot.refresh()
+    assert "sub1" in app.status_text() and not re.search(r"\bAcc1\b", app.status_text())
+    bot.tg.clear()
+    await bot.say("/close")
+    t = "\n".join(bot.tg.texts())
+    assert "sub1" in t and not re.search(r"\bAcc1\b", t), t
+    await bot.refresh()
+    app._per_cache.clear()
+    for kind in "dmh":
+        r = await app.per_build(kind, opened=type("All", (), {"__contains__": lambda s, k: True, "__bool__": lambda s: True})())
+        t = r[0] + json.dumps(r[1], ensure_ascii=False)
+        assert "sub1" in t and not re.search(r"\bAcc1\b", t), (kind, t[:1500])
+    app.rename_wait.clear()                                # bot khoi dong lai: nut cu het han
+    await bot.press(go, mid=mid)
+    assert "hết hạn" in bot.tg.last()
+
+
 def _walk(x):
     if isinstance(x, dict):
         yield x

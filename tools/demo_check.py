@@ -245,6 +245,93 @@ async def per_reset_check(c0):
           f"{before} → {total('m')}")
 
 
+class _AllOpen:
+    """Position History: mo chi tiet moi lenh (de thay ten tung acc)"""
+    def __contains__(self, k):
+        return True
+
+    def __bool__(self):
+        return True
+
+
+async def rename_check(c0):
+    """/rename: đổi tên acc ở mọi nơi (kho key, config, bộ nhớ, /keys, /status, /per, Position History, báo cáo đóng lệnh)."""
+    old, new = c0.name, "rnchk"
+
+    def rn_go():
+        for m, p in reversed(tg.calls):
+            kb = (p.get("reply_markup") or {}).get("inline_keyboard") or []
+            for b in (b for row in kb for b in row):
+                if str(b.get("callback_data", "")).startswith("rn:go:"):
+                    return b["callback_data"]
+        return ""
+
+    def leftovers(name):
+        out = []
+        for k in ("plans", "tpsl_live", "tpsl_hist", "lev_known", "realized"):
+            s = json.dumps(app.cfg.get(k), ensure_ascii=False)
+            if f'"{name}"' in s or f'"{name}:' in s or f'"{name}|' in s or f"trail:{name}:" in s:
+                out.append("cfg." + k)
+        disk = open(app.CONFIG_PATH, encoding="utf-8").read()
+        if f'"{name}"' in disk or f'"{name}:' in disk or f'"{name}|' in disk or f"trail:{name}:" in disk:
+            out.append("state.json")
+        if name in app.store.names():
+            out.append("keys.enc")
+        mem = [app.status, app.pos_dirty, app.symcfg_ok, app.ws_trade, app.orphan_known]
+        tup = [app.lev_cache, app._per_cache, app.sym_cfg, app._reason_cache, app.own_orders, app._watch_seen]
+        if any(name in d for d in mem) or any(isinstance(k, tuple) and k[0] == name for d in tup for k in d) \
+                or any(c.name == name for c in app.clients):
+            out.append("memory")
+        return out
+
+    async def hist(kind="h"):
+        app._per_cache.clear()
+        r = await app.per_build(kind, opened=_AllOpen())
+        return r[0] + json.dumps(r[1], ensure_ascii=False)
+    await say(f"/buy #{COIN.lower()} {SIZE:g} 10 2")
+    await app.apply_template("p1", SYM)
+    await refresh(); app.tpsl_snap()
+    had = {k: [x for x in (app.cfg.get(k) or {}) if x.startswith((old + ":", "trail:" + old + ":", old + "|"))]
+           for k in ("plans", "tpsl_live", "lev_known")}
+    check("Chuẩn bị: có position + Order Template + TP/SL ghi theo tên acc", all(had.values()), str(had))
+    h0 = await hist()
+    t = await say("/rename"); check("/rename thiếu tên → hướng dẫn + danh sách acc", "Cách dùng" in t and old in t)
+    t = await say(f"/rename khongco {new}"); check("/rename acc không có → báo lỗi", "Không có acc" in t)
+    t = await say(f"/rename {old} a.b"); check("/rename tên mới có ký tự lạ → báo lỗi", "Tên mới chỉ gồm" in t)
+    if len(app.clients) > 1:
+        t = await say(f"/rename {old} {app.clients[1].name.lower()}"); check("/rename trùng tên acc khác → báo lỗi", "đã có acc khác" in t)
+    t = await say(f"/rename {old.lower()} {new}")
+    check("/rename hỏi xác nhận (chưa đổi, không phân biệt hoa thường)", rn_go() and "Đổi tên acc" in t and c0.name == old, t[:160])
+    t = await press("rn:x", mid=tg.mid); check("   ✖️ Huỷ → không đổi gì", "Đã huỷ" in t and c0.name == old)
+    await say(f"/rename {old} {new}")
+    go, mid = rn_go(), tg.mid
+    t = await press(go, mid=mid); show(t, 300)
+    check("   ✅ Đổi tên", "Đã đổi tên" in t and c0.name == new and new in app.store.names())
+    await press(go, mid=mid)
+    check("   Bấm ✅ lần 2 → không đổi thêm", app.store.names().count(new) == 1 and c0.name == new)
+    lo = leftovers(old); check("Không còn tên cũ trong kho key, state.json, bộ nhớ", not lo, str(lo))
+    check("   Order Template / TP-SL / đòn bẩy đã chuyển sang tên mới",
+          all(any(x.startswith((new + ":", "trail:" + new + ":", new + "|")) for x in (app.cfg.get(k) or {})) for k in had))
+    check("   Key giữ nguyên, Binance vẫn nhận", (await c0.account()) is not None)
+    t = await say("/keys"); check("/keys hiện tên mới", new in t and not re.search(rf"\b{re.escape(old)}\b", t))
+    t = await say("/checkkey"); check("/checkkey hiện tên mới", new in t and "Số dư Futures" in t)
+    await refresh()
+    t = app.status_text(); check("/status hiện tên mới", new in t and not re.search(rf"\b{re.escape(old)}\b", t))
+    h1 = await hist()
+    check("Position History cũ hiện tên mới", new in h1 and not re.search(rf"\b{re.escape(old)}\b", h1),
+          f"trước khi đổi có tên cũ: {bool(re.search(re.escape(old), h0))}")
+    t = await say("/close"); await asyncio.sleep(4)
+    check("Báo cáo đóng lệnh dùng tên mới", new in t and not re.search(rf"\b{re.escape(old)}\b", t)); show(t, 300)
+    h2 = await hist()
+    check("Position History (có lệnh vừa đóng) dùng tên mới", new in h2 and not re.search(rf"\b{re.escape(old)}\b", h2))
+    for k in "dm":
+        p = await hist(k)
+        check(f"/per {k} dùng tên mới", new in p and not re.search(rf"\b{re.escape(old)}\b", p))
+    await say(f"/rename {new} {old}")
+    await press(rn_go(), mid=tg.mid)
+    check(f"Đổi lại {new} → {old}: sạch tên tạm", c0.name == old and not leftovers(new), str(leftovers(new)))
+
+
 async def main():
     conf = load_config()
     if conf.env != "demo":
@@ -275,6 +362,11 @@ async def main():
 
     if os.environ.get("DEMO_ONLY") == "per":
         await per_reset_check(c0)
+        bad = [r for r in results if not r[1]]
+        print(f"\nKẾT QUẢ: {len(results) - len(bad)}/{len(results)} bước đạt")
+        return
+    if os.environ.get("DEMO_ONLY") == "rename":
+        await rename_check(c0)
         bad = [r for r in results if not r[1]]
         print(f"\nKẾT QUẢ: {len(results) - len(bad)}/{len(results)} bước đạt")
         return

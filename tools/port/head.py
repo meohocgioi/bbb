@@ -7,10 +7,14 @@ không nghe lệnh từ kênh (/start, /stop).
 """
 from __future__ import annotations
 
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 
 # Lich su thay doi (moi nhat o tren)
 CHANGELOG = [
+    ("1.3.0", [
+        "Lệnh mới /rename tên-cũ tên-mới (giống BabyBB 1.45.0, vd /rename Acc1 sub1): đổi tên 1 acc ở mọi nơi trong bot — kho key mã hoá, /keys, /checkkey, /status, /per (cả số liệu và Position History đã có), Order Template / Trailing đang chạy, TP/SL đã ghi cho Position History, Realized, báo cáo đóng lệnh",
+        "Bot hỏi xác nhận bằng nút (hết hạn sau 10 phút). API key, position và lệnh trên Binance giữ nguyên",
+    ]),
     ("1.2.1", [
         "Khi bot tự cập nhật từ GitHub trên server (không qua lệnh /update), bot báo \"⬆️ Đã cập nhật vX → vY\" kèm change log như sau /update, thay cho tin \"🤖 Bot đã khởi động\" (giống BabyBB 1.44.1)",
     ]),
@@ -217,6 +221,7 @@ HELP_ITEMS = [
     ("/addkey tên", "Thêm API key của 1 sub account (bỏ trống tên: bot tự đặt Acc1, Acc2…)"),
     ("/setkey tên", "Thay API key của 1 acc đã có"),
     ("/delkey tên", "Xoá 1 acc khỏi bot"),
+    ("/rename cũ mới", "Đổi tên 1 acc ở mọi nơi trong bot (/keys, /status, /per, Position History, Order Template…). Vd: /rename Acc1 sub1. Có hỏi xác nhận, API key giữ nguyên"),
     ("/checkkey tên", "Kiểm tra quyền của key, số dư Futures, position mode (bỏ trống tên = tất cả)"),
     ("/update", "Cập nhật bot lên bản mới nhất và gửi change log"),
     ("/setting", "Cài đặt: kiểu hiển thị /status (1m 📊 / Bar v1 / v2 / v3) và nhịp tự cập nhật /status"),

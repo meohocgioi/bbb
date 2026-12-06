@@ -542,6 +542,9 @@ async def handle_update(u):
             await execute_order(b["coin"], b["size"], b["tp"], b["sl"], cmd,
                                 side="Buy" if cmd == "/buy" else "Sell")
             return   # ket qua da duoc gui qua notify()
+    elif cmd == "/rename":
+        await rename_send(chat, args, umid)
+        return
     elif cmd == "/keys":
         reply = keys_text()
     elif cmd == "/checkkey":
