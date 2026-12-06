@@ -40,7 +40,8 @@ for n in tree.body:
             names += [e.id for e in ast.walk(t) if isinstance(e, ast.Name)]
     else:
         names = []
-    keep = bool(names) and not (set(names) & DENY) and n.lineno >= 213
+    pair = any(x.lower().startswith("pair_") for x in names)    # /buyb /sellb /closeb: BBB co ban rieng o tail6.py
+    keep = bool(names) and not (set(names) & DENY) and not pair and n.lineno >= 213
     if keep:
         lead = [l for l in lines[prev_end:start-1]]
         while lead and not lead[0].strip():

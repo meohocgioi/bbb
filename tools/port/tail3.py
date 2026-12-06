@@ -425,6 +425,9 @@ async def handle_update(u):
                 await cc_close(chat, amount)
             return
     umid = m.get("message_id")
+    if cmd in PAIR_CMDS:                   # /buyb /sellb /closeb: chay o ca BBB va BabyBB
+        await pair_command(chat, cmd, args, m)
+        return
     if cmd == "/close":
         if not args or [a.lower() for a in args] == ["all"]:
             log("🛑 Close all (từ Telegram)")
