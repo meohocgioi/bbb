@@ -949,6 +949,7 @@ async def sym_events(sym):
 
 
 _watch_seen = set()        # (ten acc, ma lenh dong) da bao roi
+_watch_boot = time.time()  # lenh dong truoc luc bot khoi dong: ban bot truoc da bao (hoac luc bot tat) -> khong bao lai
 
 
 async def close_watch_loop():
@@ -969,7 +970,7 @@ async def close_watch_loop():
             accs = {}
             for e in batch:
                 accs.setdefault(e["c"].name, (e["c"], set()))[1].add(e["sym"])
-            start = int((min(e["t"] for e in batch) - 180) * 1000) + time_offset
+            start = int((max(min(e["t"] for e in batch) - 180, _watch_boot)) * 1000) + time_offset
 
             async def one(c, syms):
                 recs = []

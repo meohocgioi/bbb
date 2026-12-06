@@ -132,6 +132,7 @@ async def bot(fake, tmp_path, monkeypatch):
     for s in (app.own_orders, app.om_used, app._rz_tried, app._watch_seen):
         s.clear()
     app.close_events.clear()
+    app._watch_boot = 0.0
     app.logs.clear()
     app.live.clear()
     app.live.update({"chat": None, "mid": None, "rich": True, "sig": "", "t": 0.0, "wait": 0.0, "confirm": None})

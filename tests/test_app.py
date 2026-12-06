@@ -795,6 +795,24 @@ async def test_bots_own_close_is_not_reported_twice_when_order_history_is_late(b
     assert app.cfg["realized"]["n"] == n and not app.close_events
 
 
+async def test_close_before_the_bot_restarted_is_not_reported_again(bot):
+    # SL khớp, bot cũ đã báo rồi khởi động lại (vd. tự cập nhật); vài giây sau đóng tay -> chỉ báo lệnh đóng tay
+    await opened(bot)
+    bot.fake.prices["ETHUSDT"] = 2940.0
+    bot.fake.trigger(K1, "STOP_MARKET")
+    bot.fake.trigger(K2, "STOP_MARKET")
+    await bot.refresh()
+    app.close_events.clear()
+    bot.fake.prices["ETHUSDT"] = 3000.0
+    await opened(bot, "/buy #eth 3000 10 2")      # vào lại cùng coin trên Acc1
+    await _real_sleep(0.01)
+    app._watch_boot = __import__("time").time()
+    await _real_sleep(0.01)
+    bot.fake.manual_close(K1, "ETHUSDT")
+    assert await watch(bot, "✋ Đóng tay — Long ETH đã đóng (1 acc)"), bot.tg.texts()
+    assert not any("💀 SL" in t for t in bot.tg.texts())
+
+
 async def test_close_reason_still_unknown_after_20s_says_so(bot):
     await opened(bot)
     bot.fake.manual_close(K1, "ETHUSDT")

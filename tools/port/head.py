@@ -7,10 +7,14 @@ không nghe lệnh từ kênh (/start, /stop).
 """
 from __future__ import annotations
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 # Lich su thay doi (moi nhat o tren)
 CHANGELOG = [
+    ("1.1.1", [
+        "Sửa lỗi: bot vừa khởi động lại (vd. sau /update) mà trong 3 phút có lệnh đóng ngoài bot, bot báo lại cả lệnh TP / SL đã báo trước lúc khởi động lại và cộng Realized 2 lần. Giờ chỉ báo lệnh đóng sau lúc bot chạy",
+        "Đã thử trên Binance demo: đóng hết position bằng tay trên app Binance thì Binance tự huỷ TP / SL của bot, còn Trailing Stop thì bot tự gỡ trong vài giây; bot báo ✋ Đóng tay kèm PnL, /status hết position",
+    ]),
     ("1.1.0", [
         "Lệnh mới /buyb, /sellb, /closeb (b = both): gõ ở BBB hoặc BabyBB đều chạy cùng lúc ở CẢ 2 bot (Binance và Bybit). Cú pháp y như /buy, /sell, /close: /buyb btc 500 5 1, /sellb eth 1000 10 2, /closeb, /closeb btc. /buy, /sell, /close vẫn chỉ chạy ở bot nơi gõ",
         "Mỗi bot báo kết quả trong chat của chính nó; bot nơi gõ lệnh báo thêm kết quả bên bot kia (hoặc lý do bot kia không chạy). Lệnh /buyb, /sellb thiếu hoặc sai thì không chạy ở bot nào",
